@@ -111,6 +111,9 @@ equivalent is [`examples/00_quickstart.py`](examples/00_quickstart.py).
   APF exposure is calibrated with a wavelength solution, and its zero point and
   line-spread width are measured from its own telluric lines (experimental).
   The ESO archive is queried and downloaded from with the standard library only.
+  Gaia DR4 RVS epoch spectra are retrieved by `source_id` with the double-lined transit
+  velocities and the orbital solution, and become a dataset and a disentangler declared
+  from the published orbit (experimental).
   Continuum normalization, noise estimation and masking are provided for reduced spectra
   that lack them.
 - **A pipeline and command line.** `albireo run config.toml` reads each star's epochs,
@@ -136,6 +139,7 @@ The command line needs the `io` and `plots` extras; see [Installation](#installa
 albireo demo                      # two simulated stars with known answers, offline
 albireo init                      # writes an annotated albireo.toml
 albireo run albireo.toml --jobs 4
+albireo fetch 1605384768664712320  # a Gaia DR4 source: caches its spectra, prints its entry
 ```
 
 Each star's output directory contains `summary.txt`, `result.json`, the velocity table,

@@ -18,6 +18,7 @@ approximately this order:
 |---|---|---|
 | Declare | [`albireo.facade`](facade.md) | `Disentangler`, the experimental front end that compiles a declaration into the modules below |
 | Fetch | [`albireo.archive`](archive.md) | ESO ObsCore/TAP queries and resumable downloads; BLOeM targets resolved by name |
+| Fetch | [`albireo.gaia_dr4`](gaia_dr4.md) | Gaia DR4 RVS epoch spectra, double-lined transit velocities and orbital solutions by `source_id`, read into a `Dataset` and a `Disentangler` declared from the published orbit (experimental) |
 | Read | [`albireo.io`](io.md) | FITS to `RawSpectrum` to `EpochData`, with a warning for every assumption made |
 | Read | [`albireo.pepsi`](pepsi.md), [`albireo.apf`](apf.md) | two instrument formats that `albireo.io` recognises: PEPSI products, and APF exposures extracted with a wavelength solution, a telluric zero point and a telluric line-spread width ([`albireo.telluric`](telluric.md)) |
 | Repair | [`albireo.preprocess`](preprocess.md) | continuum, inverse variance, masks, one shared grid |

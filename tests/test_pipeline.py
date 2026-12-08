@@ -167,7 +167,7 @@ def test_exactly_one_orbit_declaration(toy):
 
 def test_exactly_one_data_source(toy):
     dataset, truth, grid = toy
-    with pytest.raises(ValueError, match="exactly one of spectra=, dataset= and bloem="):
+    with pytest.raises(ValueError, match="exactly one of spectra=, dataset=, bloem= and gaia_dr4="):
         _star(dataset, truth, grid, spectra="nowhere/*.fits")
 
 

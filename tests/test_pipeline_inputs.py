@@ -101,7 +101,12 @@ def _files(directory):
 def _context(spectra, region, smooth_angstrom, logs):
     return SimpleNamespace(
         star=SimpleNamespace(
-            spectra=spectra, instrument=None, bloem=None, dataset=None, medium=None
+            spectra=spectra,
+            instrument=None,
+            bloem=None,
+            gaia_dr4=None,
+            dataset=None,
+            medium=None,
         ),
         settings=SimpleNamespace(
             region=region, smooth_angstrom=smooth_angstrom, mask=((4410.0, 4412.0),)

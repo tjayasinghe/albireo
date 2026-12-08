@@ -16,7 +16,8 @@ The three tiers below state where changes are expected.
   `Disentangler` declaration) and `specs` (its parameter specifications), `pipeline`
   together with the `albireo` command line and the TOML schema it reads, `todcor`,
   `rvorbit`, `library`, `match`, `templatefit`, `forecast`, `archive`, `handoff`, and the
-  instrument readers `pepsi` and `apf` with the telluric line list `telluric`. Their
+  instrument readers `pepsi` and `apf` with the telluric line list `telluric`, and the
+  Gaia DR4 archive client and reader `gaia_dr4`. Their
   names and interfaces are not settled and may change in any release below 1.0. Each is a
   convenience over the model layer, where the same computation is available directly.
 - **Internal.** `assembly` and `solver` have no stability guarantee.
@@ -31,6 +32,48 @@ This file records what changed. The reasons are recorded elsewhere:
 ## [Unreleased]
 
 ### Added
+
+- **Gaia DR4 epoch spectra by `source_id` (experimental).** `albireo.gaia_dr4` retrieves,
+  for one source or many, the RVS epoch spectra (`rvs_epoch_spectrum`), the double-lined
+  transit velocities (`rvs_epoch_parameters_double`), the orbital solutions
+  (`nss_two_body_orbit`) and the per-source flags, through the archive's DataLink and TAP
+  services with the standard library, and caches every table. `fetch_gaia_dr4(source_id)`
+  returns a `GaiaDR4Source`, whose `dataset()` is a `Dataset` in the barycentric frame with
+  BJD in TDB, whose `velocity_table()` holds Gaia's own velocities in the order of the
+  orbit, whose `rv_orbit()` fits a Keplerian to them with or without a published order,
+  and whose `disentangler()` is a `Disentangler` declared from the published or fitted
+  orbit. The declaration takes the conjunction about the published one by default (within
+  0.05 P, narrower where an eccentric orbit brings the other component's conjunction
+  closer), because the spectra do not determine which star is which and the phase scan
+  exchanged the names on the example source. `EclipsingSpectroSB2` solutions, which
+  publish the mass ratio instead of K2, are read as double-lined, and their published
+  G-band luminosity ratio gives the light fractions, the brighter fraction going to the
+  component with the smaller semi-amplitude. `double_lined_targets()` lists the 8,387
+  double-lined solutions with epoch spectra. The pipeline reads a star declared with
+  `gaia_dr4 = <source_id>`, and `albireo fetch <source_id> ...` caches the sources in
+  joint requests (`prefetch()` in Python) and prints a `[[stars]]` entry for each. Five
+  conventions were measured on the released data rather than taken from the data model: a few transits are published twice
+  under two `transit_id` values, and the second copy is left out;
+  `is_reordered` marks transits whose components must still be exchanged (the table as
+  listed misses the orbit by 84 km/s rms on the example source, 0.7 km/s after the
+  exchange); `t_periastron` is counted from J2017.5 in TCB; the published `flux_error`
+  overstates the noise variance by a factor of 1/0.726, corrected by `ERROR_SCALE = 0.85`;
+  and the resampling correlates neighbouring samples with a lag-one coefficient of 0.24,
+  declared as an AR(1) noise model by default (a diagonal model keeps the published errors,
+  whose overstatement then offsets the correlation it ignores; a zero correlation is
+  diagonal too). Of fourteen validation sources, the nine whose lines separate by more than
+  three resolution elements at the observed transits, other than a contact binary, give
+  semi-amplitudes within 1.9 combined standard errors of the NSS values, and within 0.2 to
+  1.1 km/s of the three ground-based orbits among them that have errors. Two pairs whose
+  lines never separate by more than about two resolution elements differ from the NSS
+  values by up to 2.7 km/s; the contact binary, a third such pair with a solution from 16
+  transits, an eccentricity above 0.95, and the period and eccentricity of one further
+  source were not reproduced.
+  The validation is in
+  `docs/benchmarks.md`, the decisions in `internal/design.md` D77, and a worked example in
+  `examples/16_gaia_dr4.py` and the tutorial `docs/tutorials/gaia-dr4.md`. Six figures,
+  each in a light and a dark rendering (two in the tutorial, four in the benchmark
+  section), are drawn by `scripts/build_gaia_dr4_figures.py`.
 
 - **The widening that holding the regularization weights leaves out, in every posterior
   report.** `Fit.sample()` holds the curvature and continuum weights at their ML-II values,

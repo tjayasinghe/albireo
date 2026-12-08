@@ -76,6 +76,7 @@ from albireo.gaia import (
     rvs_transit_times,
     simulate_rvs_dataset,
 )
+from albireo.gaia_dr4 import GaiaDR4Source, NSSOrbit, fetch_gaia_dr4
 from albireo.grids import C_KMS, LogGrid, air_to_vacuum, log_doppler_shift, vacuum_to_air
 from albireo.handoff import export_draws, write_gssp, write_ispec
 from albireo.inference import (
@@ -310,6 +311,7 @@ __all__ = [
     "Fit",
     "Fixed",
     "FixedDilution",
+    "GaiaDR4Source",
     "InstrumentSpec",
     "InterpOperator",
     "K2ScanResult",
@@ -321,6 +323,7 @@ __all__ = [
     "MainSequence",
     "MarginalOrbitModel",
     "MarginalResult",
+    "NSSOrbit",
     "Nebular",
     "Orbit",
     "OrbitParams",
@@ -381,6 +384,7 @@ __all__ = [
     "example_info",
     "example_names",
     "export_draws",
+    "fetch_gaia_dr4",
     "fetch_library",
     "find_period",
     "fit_continuum",

@@ -200,6 +200,21 @@ that would analyse them. The SMC's +150 km/s systemic velocity is why the label 
 default frame offset range is ±300 km/s, and why an OB grid is needed for those stars
 ([`library_info("pollux-ob-smc24")`](../api/library.md)).
 
+## Gaia DR4 by source id
+
+```bash
+albireo fetch 1605384768664712320
+```
+
+A numeric target is read as a Gaia DR4 `source_id`. The command retrieves the source's RVS
+epoch spectra and orbital solutions, and prints a `[[stars]]` entry with `gaia_dr4 =` in
+place of `spectra =`, the RVS grid as the star's `region`, and the period, eccentricity,
+conjunction and semi-amplitude ranges declared from the published solution. The declared
+conjunction keeps the published identification of the two stars, which the phase scan
+does not guarantee. The light fractions in the entry are placeholders unless the solution publishes
+a luminosity ratio. Several identifiers are retrieved in joint requests. The
+[Gaia DR4 tutorial](gaia-dr4.md) describes the conventions.
+
 ## What this page does not do
 
 The pipeline does not make the assumptions for the user. The flags record them, and a report

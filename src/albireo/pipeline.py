@@ -571,14 +571,21 @@ class StarConfig:
     name
         Used for the output directory and every report line. Must be unique in a batch.
     spectra
-        A glob, a directory or a list of FITS paths. One of ``spectra``, ``dataset`` and
-        ``bloem`` is required.
+        A glob, a directory or a list of FITS paths. One of ``spectra``, ``dataset``,
+        ``bloem`` and ``gaia_dr4`` is required.
     dataset
         An in-memory :class:`~albireo.Dataset` instead of files (the route of the Python
         API).
     bloem
         A BLOeM survey identifier; the epochs are fetched from the ESO archive into the
         star's output directory first (network).
+    gaia_dr4
+        A Gaia DR4 ``source_id``; the RVS epoch spectra are fetched from the Gaia archive
+        into albireo's cache first (network, :func:`albireo.gaia_dr4.fetch_gaia_dr4`) and
+        read with the module's defaults (contaminated transits left out). The epochs
+        declare the delivered RVS width, which is modelled unless an LSF is declared.
+        ``albireo fetch <source_id>`` prints an entry with the orbit filled in from the
+        source's NSS solution.
     period
         The orbital period in days: ``[lo, hi]`` for a uniform prior, a number to hold it,
         ``{value, sigma}`` for a Gaussian, or ``"search"`` to bootstrap from library
@@ -628,6 +635,7 @@ class StarConfig:
     spectra: Any = None
     dataset: Dataset | None = None
     bloem: str | None = None
+    gaia_dr4: Any = None
     period: Any = None
     velocities: Any = None
     components: Sequence[ComponentConfig] = ()
@@ -648,12 +656,27 @@ class StarConfig:
         if len(name) > _MAX_NAME_LENGTH:
             raise ValueError(f"star name {name!r} is longer than {_MAX_NAME_LENGTH} characters")
         object.__setattr__(self, "name", name)
-        sources = [s for s in (self.spectra, self.dataset, self.bloem) if s is not None]
+        sources = [
+            s for s in (self.spectra, self.dataset, self.bloem, self.gaia_dr4) if s is not None
+        ]
         if len(sources) != 1:
             raise ValueError(
-                f"star {name!r}: give exactly one of spectra=, dataset= and bloem=; "
-                f"got {len(sources)}"
+                f"star {name!r}: give exactly one of spectra=, dataset=, bloem= and "
+                f"gaia_dr4=; got {len(sources)}"
             )
+        if self.gaia_dr4 is not None:
+            from albireo.gaia_dr4 import _source_ids
+
+            try:
+                ids = _source_ids(self.gaia_dr4)
+            except (TypeError, ValueError):
+                ids = []
+            if len(ids) != 1:
+                raise ValueError(
+                    f"star {name!r}: gaia_dr4 takes one Gaia DR4 source_id (an integer); "
+                    f"got {self.gaia_dr4!r}"
+                )
+            object.__setattr__(self, "gaia_dr4", ids[0])
         components = tuple(
             c if isinstance(c, ComponentConfig) else ComponentConfig(**dict(c))
             for c in self.components
@@ -825,7 +848,12 @@ class PipelineConfig:
         copied into every worker in addition to the copy sent with each star's task.
         """
         placeholder = replace(
-            self.stars[0], spectra="(not sent to the workers)", dataset=None, bloem=None, truth=None
+            self.stars[0],
+            spectra="(not sent to the workers)",
+            dataset=None,
+            bloem=None,
+            gaia_dr4=None,
+            truth=None,
         )
         return replace(self, stars=(placeholder,))
 
@@ -877,6 +905,7 @@ def _describe_star(star: StarConfig) -> dict[str, Any]:
         "spectra": None if star.spectra is None else _paths_as_list(star.spectra),
         "dataset": None if star.dataset is None else f"in memory ({star.dataset.n_epochs} epochs)",
         "bloem": star.bloem,
+        "gaia_dr4": star.gaia_dr4,
         "period": "search"
         if star.searching
         else _describe_spec(_spec(star.period, "period") if star.period is not None else None),
@@ -1135,6 +1164,7 @@ def config_from_dict(data: Mapping[str, Any], *, base_dir: str | os.PathLike | N
             "name",
             "spectra",
             "bloem",
+            "gaia_dr4",
             "period",
             "velocities",
             "t_conj",
@@ -1165,6 +1195,7 @@ def config_from_dict(data: Mapping[str, Any], *, base_dir: str | os.PathLike | N
                 name=entry.get("name", ""),
                 spectra=spectra,
                 bloem=entry.get("bloem"),
+                gaia_dr4=entry.get("gaia_dr4"),
                 period=entry.get("period"),
                 velocities=velocities,
                 components=[ComponentConfig(**c) for c in components],
@@ -1990,6 +2021,8 @@ def _load_dataset(ctx: _Context) -> tuple[Dataset, dict[str, float]]:
     header_lsf: dict[str, float] = {}
     if star.dataset is not None:
         dataset = star.dataset
+    elif star.gaia_dr4 is not None:
+        dataset, header_lsf = _fetch_gaia_dr4(ctx)
     else:
         from albireo.io import dataset_from_raw, read_raw_spectra, region_coverage
 
@@ -2049,9 +2082,58 @@ def _load_dataset(ctx: _Context) -> tuple[Dataset, dict[str, float]]:
                 )
     if star.medium is not None and dataset[0].medium != star.medium:
         dataset = _with_medium(dataset, star.medium)
-    if star.dataset is None:
+    if star.dataset is None and star.gaia_dr4 is None:
         dataset = _try_share_grid(dataset, log)
     return dataset, header_lsf
+
+
+def _fetch_gaia_dr4(ctx: _Context) -> tuple[Dataset, dict[str, float]]:
+    """The epoch spectra of a Gaia DR4 source, fetched into the cache, as a dataset."""
+    from albireo import gaia_dr4
+
+    settings = ctx.settings
+    ctx.log(f"fetching Gaia DR4 {ctx.star.gaia_dr4} from the Gaia archive (cached)")
+    source = gaia_dr4.fetch_gaia_dr4(ctx.star.gaia_dr4, double=False)
+    for line in source.summary().splitlines():
+        ctx.log(line)
+    if source.spectra is None:
+        raise ValueError(
+            f"the Gaia archive returned no epoch spectra for Gaia DR4 {ctx.star.gaia_dr4} "
+            f"(all_source_flags.has_epoch_rvs = {source.has_epoch_rvs})"
+        )
+    region = None if settings.region is None else tuple(settings.region)
+    mask = [tuple(m) for m in settings.mask] if settings.mask else ()
+    # The scale corrects the variance the archive's interpolation overstates, and belongs
+    # with the AR(1) model of the correlation the same interpolation introduces. A diagonal
+    # model keeps the published errors, whose overstatement then offsets the correlation it
+    # ignores (albireo.gaia_dr4.ERROR_SCALE).
+    diagonal = gaia_dr4._is_diagonal(getattr(settings, "noise_correlation", None))
+    error_scale = 1.0 if diagonal else gaia_dr4.ERROR_SCALE
+    dataset = source.dataset(region=region, mask=mask, error_scale=error_scale)
+    if diagonal:
+        ctx.flag(
+            "Gaia DR4 epoch spectra have correlated noise (lag-one correlation "
+            f"{gaia_dr4.NOISE_CORRELATION}, from the interpolation onto the published grid); "
+            "without a nonzero noise_correlation for RVS the published flux errors are "
+            "kept, which gives "
+            "parameter errors within about 4% but a chi-square per degree of freedom of "
+            f"about 0.73. Declare noise_correlation = {gaia_dr4.NOISE_CORRELATION} for this "
+            "star for the AR(1) model"
+        )
+    else:
+        ctx.log(
+            f"published flux errors scaled by {gaia_dr4.ERROR_SCALE} (the variance the "
+            "archive's interpolation overstates; albireo.gaia_dr4.ERROR_SCALE)"
+        )
+    n_all = source.spectra.n_transits
+    if dataset.n_epochs < n_all:
+        ctx.log(
+            f"kept {dataset.n_epochs} of {n_all} transits (duplicates, contaminated, "
+            "normalised by mistake, or too few CCDs are left out)"
+        )
+    # The reader declares the delivered width on every epoch; it is reported as the
+    # reader's, so that the per-epoch adoption is not flagged as a nominal width.
+    return dataset, {gaia_dr4.INSTRUMENT: gaia_dr4.default_lsf_sigma_kms()}
 
 
 def _fetch_bloem(ctx: _Context) -> str:
@@ -2144,7 +2226,8 @@ def _resolve_lsf(ctx: _Context, dataset: Dataset, header_lsf: Mapping[str, float
             detail = ", ".join(f"{s:.3f} km/s x{len(idx)}" for s, idx in widths.items())
             if key in header_lsf:
                 source = (
-                    "the files' own resolving power (the SPEC_RES header, or an instrument reader)"
+                    "the widths the reader declares (a file's SPEC_RES header, an instrument "
+                    "reader, or the Gaia DR4 reader)"
                 )
             else:
                 source = "the widths the epochs declare (EpochData.lsf_sigma_kms)"

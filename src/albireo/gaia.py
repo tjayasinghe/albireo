@@ -401,11 +401,15 @@ RVS_DR4_EPOCH = RVSProduct(
     wave=8460.0 + 0.25 * np.arange(961),
     description="DR4 epoch-spectrum sampling: 0.025 nm, 961 samples from 846.0 to 870.0 nm",
 )
-"""The DR4 ``rvs_epoch_spectrum`` grid from ESA's draft data model of 2026-06-26: 961
-samples, 846.0 to 870.0 nm inclusive, step 0.025 nm, barycentric frame and normalised, one
-spectrum per field-of-view transit with its three CCDs combined. The ESA DR4 content page
-states the last three. The grid is from the draft, which warns that the table is still
-under development, so it is to be re-checked against the release."""
+"""The DR4 ``rvs_epoch_spectrum`` grid: 961 samples, 846.0 to 870.0 nm inclusive, step
+0.025 nm, in vacuum, barycentric and normalised, one spectrum per field-of-view transit
+with its CCD spectra combined (Gaia DR4 documentation §25.18.3, confirmed on the released
+data). :mod:`albireo.gaia_dr4` reads the released spectra onto this grid.
+
+The simulator propagates the variance through the interpolation weights. The archive
+instead interpolated the squared errors, which overstates the variance of an interpolated
+sample: its published ``flux_error`` corresponds to the simulator's delivered error divided
+by :data:`albireo.gaia_dr4.ERROR_SCALE`, which the reader applies."""
 
 
 def rvs_model_grid(

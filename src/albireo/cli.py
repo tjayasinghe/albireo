@@ -5,7 +5,8 @@ that of the ``Disentangler`` interface plus the label and velocity stages. ``alb
 writes an annotated TOML configuration. ``albireo run`` passes such a file to
 :func:`albireo.pipeline.run_pipeline`. ``albireo demo`` runs the same pipeline on two
 simulated stars with known injected values. ``albireo fetch`` downloads a BLOeM star's
-public epochs and prints the ``[[stars]]`` entry that would analyse them.
+public epochs, or a Gaia DR4 source's RVS epoch spectra and orbital solution, and prints
+the ``[[stars]]`` entry that would analyse them.
 ``albireo apf-wavelengths`` refits an APF wavelength solution to the stellar and telluric
 lines of one exposure (:func:`albireo.apf.refine_wavelengths`), for the ``[read.apf]``
 table of a configuration.
@@ -50,9 +51,19 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_run_options(demo)
     demo.set_defaults(out="albireo_demo")
 
-    fetch = sub.add_parser("fetch", help="download a BLOeM star's public epochs (network)")
-    fetch.add_argument("targets", nargs="+", metavar="ID", help="BLOeM identifiers, e.g. 1-037")
-    fetch.add_argument("--out", default="data", help="directory; one sub-directory per star")
+    fetch = sub.add_parser(
+        "fetch",
+        help="download a BLOeM star's public epochs or a Gaia DR4 source's RVS epoch spectra "
+        "(network)",
+    )
+    fetch.add_argument(
+        "targets",
+        nargs="+",
+        metavar="ID",
+        help="BLOeM identifiers (1-037) or Gaia DR4 source_id values (digits, optionally "
+        "'Gaia DR4 <id>')",
+    )
+    fetch.add_argument("--out", default="data", help="BLOeM: directory, one sub-directory per star")
 
     wavecal = sub.add_parser(
         "apf-wavelengths",
@@ -183,18 +194,67 @@ def _cmd_demo(args) -> int:
     return 0 if not run.failures else 2
 
 
+def _is_gaia_source_id(target: str) -> bool:
+    text = target.strip()
+    if text.lower().startswith("gaia dr4 "):
+        text = text[9:].strip()
+    return text.isdigit()
+
+
+def _fetch_gaia_dr4(targets: list[str]) -> tuple[list[str], int]:
+    """Fetch Gaia DR4 sources into the cache; the ``[[stars]]`` entries and a status."""
+    from albireo import gaia_dr4
+
+    entries = []
+    status = 0
+    print(
+        f"querying the Gaia archive for {len(targets)} source(s): the spectra took one to two "
+        "minutes per source in the week after the release",
+        flush=True,
+    )
+    try:
+        # All the sources in as few requests as the archive allows; each is then read from
+        # the cache below, and a source that failed here is retried and reported there.
+        gaia_dr4.prefetch(targets)
+    except Exception as exc:
+        print(f"the joint request failed ({type(exc).__name__}: {exc}); fetching one by one")
+    for target in targets:
+        try:
+            source = gaia_dr4.fetch_gaia_dr4(target)
+        except Exception as exc:
+            print(f"{target}: {type(exc).__name__}: {exc}", file=sys.stderr)
+            status = 1
+            continue
+        print(source.summary())
+        if source.spectra is None:
+            print(
+                f"{target}: the archive returned no epoch spectra "
+                f"(all_source_flags.has_epoch_rvs = {source.has_epoch_rvs})",
+                file=sys.stderr,
+            )
+            status = 1
+            continue
+        entries.append(source.config_entry())
+    return entries, status
+
+
 def _cmd_fetch(args) -> int:
     from albireo import archive
 
     out = Path(args.out)
+    gaia = [t for t in args.targets if _is_gaia_source_id(t)]
+    entries, status = _fetch_gaia_dr4(gaia) if gaia else ([], 0)
+    if entries:
+        print("\nAdd to your albireo.toml (the spectra are cached; the RVS width is declared):\n")
+        print("\n\n".join(entries))
+    bloem = [t for t in args.targets if not _is_gaia_source_id(t)]
     entries = []
-    status = 0
     # The binary class is printed only. It is read from the multiplicity table apart from
     # the identifier query, once for the command, so that a failure of the identifier
     # query fails its target alone, and an empty, renamed or unreachable class table
     # leaves the stars unclassified without failing them.
     classes: dict[str, str] | None = None
-    for target in args.targets:
+    for target in bloem:
         try:
             star = archive.resolve_bloem(target, with_classification=False)
             records = archive.bloem_spectra(star, public_only=True)

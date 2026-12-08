@@ -42,8 +42,10 @@ noise is correlated. Every constant of the S/N model is a field of `RVSConstants
 source. The model reproduces the archive's `rv_expected_sig_to_noise` to 3-8% between
 G_RVS 6 and 14. Two products are shipped: the DR3 mean-spectrum sampling (0.01 nm, 2401
 samples, 2.45 delivered pixels per detector pixel and a lag-one noise correlation above
-0.5) and the DR4 epoch grid (0.025 nm, 961 samples). The DR4 grid is from ESA's draft data
-model and is to be re-checked against the release.
+0.5) and the DR4 epoch grid (0.025 nm, 961 samples), which the released data confirm. The
+simulator propagates the variance through the interpolation; the archive interpolated the
+squared errors instead, so its published `flux_error` overstates the variance by about
+1/0.73, which [`albireo.gaia_dr4`](gaia_dr4.md) corrects when it reads the released spectra.
 
 The component spectra come from a published grid through [`albireo.library`](library.md),
 not from a synthesis code, because albireo does not synthesise spectra (the roadmap's

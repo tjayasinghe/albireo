@@ -42,6 +42,7 @@ nav:
       - Bring your own spectra (FITS to Dataset): tutorials/real-data.md
       - Analyse APF and PEPSI spectra: tutorials/apf-pepsi.md
       - Disentangle a BLOeM SB2 end to end: tutorials/bloem-sb2.md
+      - Analyse Gaia DR4 epoch spectra: tutorials/gaia-dr4.md
       - Validate the labels on a real star: tutorials/aiphe-labels.ipynb
       - Propagate into Teff and log g: tutorials/downstream.md
       - Turn a component into an RV template: tutorials/labels.md
@@ -63,6 +64,7 @@ nav:
       - APF exposures (experimental): api/apf.md
       - Telluric lines (experimental): api/telluric.md
       - ESO archive: api/archive.md
+      - Gaia DR4 epoch spectra (experimental): api/gaia_dr4.md
       - Preprocessing: api/preprocess.md
       - Forward model: api/forward.md
       - Likelihood and priors: api/likelihood.md

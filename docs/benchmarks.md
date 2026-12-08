@@ -5426,3 +5426,282 @@ decision and a re-run of the records it touches.
 | The sweep's memory estimate counted per component | the present rule under-sizes memory by about 1.3 for two stars and up to 2.7 with telluric and nebular components | changes the batch widths, and so the last bits, of large sweeps |
 | `find_period` normal matrices by `matmul` | 10 to 1 ms per chunk, about 40% of `find_period(n_harmonics=2)` | last bits of the periodogram; near-tied peaks may reorder |
 | TODCOR's default coarse step from the line width instead of the quadrature excess | at 25,000 px, 3.15 to 1.56 s and 0.95 to 0.66 GB with templates as sharp as the instrument | the Gaia RVS configuration's stride changes from 2 to 3, so D69 to D71 would not reproduce bit for bit |
+
+## Gaia DR4: epoch spectra against the NSS orbits (2026-12-07)
+
+`albireo.gaia_dr4` (D77) reads the RVS epoch spectra of Gaia DR4 and declares a
+`Disentangler` from a source's double-lined NSS solution. This section records the first
+disentangling of released DR4 spectra: fourteen double-lined sources, fitted with the orbit
+declared from their NSS solutions and compared with those solutions and, where one exists,
+with an orbit from ground-based spectra.
+
+### Sample and procedure
+
+Thirteen sources are those with a double-lined NSS solution, epoch spectra and double-lined
+transit velocities in a census of 36 sources at G_RVS 5.2 to 11.4 drawn from
+`all_source_rvs` on 2026-12-07 (`internal/research/2026-12-07-gaia-dr4`). The fourteenth,
+TX Her, was added as a second `EclipsingSpectroSB2` solution (HD 62112 is the first) whose
+published `g_luminosity_ratio` gives the light fractions. Three of the census sources
+(TYC 5194-1205-1, HD 339241 and TYC 7315-979-1, G_RVS 9.6 to 10.4) were missing from the
+first run and were added after a review of this section found them.
+`scripts/gaia_dr4_nss_check.py --errors` fetches each source and fits the best orbit
+(`fit()`, 300 L-BFGS steps at most) of `star.disentangler()` with its defaults: the period
+within ten published errors (at least 1e-4 P), each K within ±30%, e within
+`[0, min(0.95, max(e + 0.1, e + 5σ_e))]`, the conjunction within 0.05 P of the solution's
+or within half the phase distance to the other component's conjunction where that distance
+is below 0.1 P (HD 84759 alone of the fourteen; Figure 4), the RVS width 11.60 km/s. The light fractions are
+0.5/0.5 where no ratio is published; they scale the recovered line depths and not the
+orbit. Two noise models were fitted to each source: `diagonal`, the published `flux_error`
+as it is, and `ar1`, the module's default (errors times `ERROR_SCALE` = 0.85, AR(1) with
+`NOISE_CORRELATION` = 0.24). The standard errors of K are the Laplace approximation at the
+best fit (`fit.laplace_check()`). The same procedure with the conjunction located by the
+phase scan (`--t-conj scan`, `ar1` only) is the comparison of the identification below.
+`scripts/build_gaia_dr4_figures.py` draws the figures of this section from the records
+of the runs with `--errors` and with `--t-conj scan` and from the transit times and NSS
+solutions in the Gaia DR4 cache.
+The runs took place on the desktop of [The machine](#the-machine); an unrelated process
+kept two of its 32 threads busy during most of them, so the wall times are indicative.
+
+Orbits from ground-based spectra were sought for every source in SB9 (VizieR B/sb9), the
+large survey catalogues on VizieR and the literature, by Opus agents. Five sources have a
+double-lined one: HD 127029 (2003ApJS..147..103G), HD 79968 (1995A&AS..111..255G),
+BD-02 873 (2009MNRAS.400..969H), OU Ser (2000AJ....120.1133R) and TX Her
+(1970ApJ...162..925P, without errors). HD 15064 has a single-lined orbit
+(2023A&A...674A.114B, K1 = 18.327 km/s, e = 0.247). None was found for the other eight.
+
+### Results
+
+The `ar1` fits. K is given as albireo / NSS / ground-based, in km/s, with standard errors.
+
+| Source | Name | Solution | G_RVS | N | P − P_NSS [σ] | K₁ | K₂ | e: albireo / NSS | Wall [s] |
+|---|---|---|---|---|---|---|---|---|---|
+| 1605384768664712320 | HD 127029 | SB2 | 7.19 | 48 | +1.3 | 79.29 ± 0.14 / 79.19 ± 0.13 / 78.88 ± 0.27 | 80.08 ± 0.16 / 80.18 ± 0.13 / 80.38 ± 0.39 | 0.002 / 0.002 | 11 |
+| 4951246446383399040 | HD 15064 | SB2 | 5.33 | 60 | −0.7 | 18.68 ± 0.02 / 18.55 ± 0.31 / 18.33 ± 0.01 (SB1) | 27.46 ± 0.12 / 25.13 ± 0.30 / – | 0.250 / 0.278 | 24 |
+| 482177600161972352 | HD 29202 | SB2 | 5.89 | 68 | −1.7 | 24.16 ± 0.12 / 25.91 ± 0.45 / – | 24.03 ± 0.11 / 26.74 ± 0.29 / – | 0.583 / 0.628 | 34 |
+| 1067685718250692352 | HD 79968 | AstroSpectroSB2 | 6.83 | 77 | +5.9 | 40.08 ± 0.03 / 39.92 ± 0.33 / 40.27 ± 0.10 | 45.74 ± 0.07 / 45.87 ± 0.38 / 45.34 ± 0.14 | 0.186 / 0.192 | 19 |
+| 5257316501780040192 | HD 84759 | SB2 | 6.29 | 56 | +0.0 | 0.80 / 0.62 ± 0.06 / – | 2.88 / 3.31 ± 0.07 / – | 0.942 / 0.991 | 598 (step cap) |
+| 3253902412120215936 | BD-02 873 | SB2 | 7.82 | 30 | −0.3 | 73.53 ± 0.28 / 72.83 ± 0.76 / 74.27 ± 0.38 | 80.39 ± 0.44 / 80.30 ± 0.67 / 81.48 ± 0.38 | 0.142 / 0.128 | 9 |
+| 1207420658159673728 | OU Ser | SB2 | 7.36 | 40 | +0.6 | 48.59 ± 0.99 / 61.17 ± 2.14 / 40.59 ± 0.59 | 222.02 ± 1.21 / 210.79 ± 1.69 / 234.24 ± 0.69 | 0.006 / 0.017 | 22 |
+| 5494269057224531968 | HD 62112 | EclipsingSpectroSB2 | 8.01 | 33 | – | 133.54 ± 0.61 / 134.17 ± 1.85 / – | 140.24 ± 0.81 / 142.08 ± 3.34 / – | 0 (held) | 8 |
+| 1117299909143656576 | BD+68 545A | SB2ScanAngleK1 | 8.44 | 16 | −0.0 | 27.72 ± 0.23 / 39.27 ± 2.01 / – | 54.44 ± 0.41 / 42.22 ± 2.23 / – | 0.304 / 0.341 | 128 (step cap) |
+| 391458613740030848 | TYC 3257-628-1 | SB2 | 9.76 | 39 | −4.8 | 39.04 ± 1.04 / 38.31 ± 2.11 / – | 42.72 ± 0.85 / 39.67 ± 1.63 / – | 0.297 / 0.385 | 9 |
+| 2686182772959092736 | TYC 5194-1205-1 | SB2 | 9.58 | 53 | +0.1 | 52.53 ± 0.65 / 52.80 ± 0.81 / – | 53.30 ± 0.67 / 53.58 ± 0.80 / – | 0.268 / 0.263 | 10 |
+| 2027428321280783232 | HD 339241 | SB2 | 10.13 | 41 | −0.4 | 82.17 ± 0.78 / 83.36 ± 0.55 / – | 84.02 ± 0.89 / 83.92 ± 0.54 / – | 0.001 / 0.012 | 202 (step cap) |
+| 6205411119117905024 | TYC 7315-979-1 | SB2 | 10.43 | 43 | −0.1 | 99.82 ± 0.86 / 99.50 ± 1.53 / – | 105.71 ± 1.27 / 105.41 ± 1.47 / – | 0.005 / 0.011 | 163 (step cap) |
+| 1348044175263408384 | TX Her | EclipsingSpectroSB2 | 7.68 | 46 | – | 115.48 ± 0.24 / 116.19 ± 0.30 / 114.60 | 129.66 ± 0.31 / 129.74 ± 0.59 / 127.80 | 0 (held) | 13 |
+
+N is the number of transits kept: the duplicates are left out (three of the 59 transits of
+HD 84759), and so are the contaminated ones (none here). The two eclipsing solutions publish
+no period error and are circular. The Laplace errors of HD 84759 are not given:
+`fit.laplace_check()` finds the approximation invalid at its fit, which stopped at the
+step cap (its σ_K₂ is 558 km/s). The check also fails at the fits of HD 339241 and
+TYC 7315-979-1, which stopped at the step cap, so their errors are indicative; the fit of
+BD+68 545A stopped at the step cap and passes it.
+
+**Against the ground-based orbits.** For the three detached sources whose double-lined
+ground-based orbit has errors (HD 127029, HD 79968 and BD-02 873; the contact binary OU Ser
+is treated below), albireo's K lie 0.19 to 1.09 km/s from it (−1.9 to +2.5 combined
+standard errors), and the NSS values 0.20 to 1.44 km/s (−1.7 to +1.3). The orbit of TX Her
+from 1970 has no errors; albireo's K lie 0.88 and 1.86 km/s from it, the NSS values 1.59
+and 1.94. Of the eight K of these four orbits, albireo's is the closer in six; the NSS
+values are the closer for both of HD 127029, by 0.1 km/s. The eccentricities of HD 79968
+and HD 15064 are closer to the ground-based ones than the NSS values are (0.186 and 0.250
+against 0.187 and 0.247; NSS 0.192 and 0.278); that of BD-02 873 is not (0.142 against
+0.132; NSS 0.128).
+
+[![Figure 1](reports/gaia-dr4/figures/fig04-ground-light.png#gh-light-mode-only)](reports/gaia-dr4/figures/fig04-ground-light.png)
+[![Figure 1](reports/gaia-dr4/figures/fig04-ground-dark.png#gh-dark-mode-only)](reports/gaia-dr4/figures/fig04-ground-dark.png)
+
+*Figure 1.* The semi-amplitudes of the four sources other than OU Ser with a double-lined
+ground-based orbit, and K₁ of the single-lined orbit of HD 15064, as differences from the
+ground-based values: albireo (`ar1`; blue) and the NSS solution (orange), each with its
+standard error. The grey bands are the ground-based standard errors; the orbit of TX Her has
+none, and the band of K₁ of HD 15064 (±0.012 km/s) is narrower than the line at zero. The
+albireo errors of K₁ of HD 79968 (0.03 km/s) and HD 15064 (0.02 km/s) are smaller than the
+markers. OU Ser, whose K lie 8.0 and 12.2 km/s (albireo) and 20.6 and 23.4 km/s (NSS) from
+its ground-based orbit, is left out.
+
+**Against the NSS solutions.** On the seven sources whose lines separate and whose fits
+converged, other than the contact binary (HD 127029, HD 79968, BD-02 873, HD 62112,
+TYC 3257-628-1, TYC 5194-1205-1, TX Her), K differs from the NSS value by 0.08 to 0.73 km/s
+and by 1.8 and 3.0 km/s for K₂ of HD 62112 and TYC 3257-628-1, within 1.9 combined
+standard errors throughout (1.84 for K₁ of TX Her; the NSS errors of those two K are 3.3 and 1.6 km/s). The two
+fits that stopped at the step cap with e near 0, HD 339241 and TYC 7315-979-1, differ by
+0.1 to 1.2 km/s (at most 1.3 combined errors).
+
+[![Figure 2](reports/gaia-dr4/figures/fig03-nss-light.png#gh-light-mode-only)](reports/gaia-dr4/figures/fig03-nss-light.png)
+[![Figure 2](reports/gaia-dr4/figures/fig03-nss-dark.png#gh-dark-mode-only)](reports/gaia-dr4/figures/fig03-nss-dark.png)
+
+*Figure 2.* The differences between albireo's semi-amplitudes (`ar1`) and the NSS values, as
+a function of the largest separation of the two stars' lines at the observed transits,
+computed from the NSS orbit, in resolution elements (c/R = 26.1 km/s). (a) The differences
+in combined standard errors, with dotted lines at ±2. (b) Their absolute values in km/s, on
+a logarithmic scale. The primary is blue and the secondary orange; open markers are fits
+that stopped at the step cap. The shaded region, below 3 c/R, holds the four sources whose
+lines are at most 2.1 c/R apart at the observed transits: HD 15064, HD 29202, BD+68 545A and
+HD 84759. The Laplace approximation is invalid at the fits of HD 84759 (σ_K₂ = 558 km/s),
+which is left out of (a), and of HD 339241 and TYC 7315-979-1, whose differences in standard
+errors are indicative.
+
+**Formal errors.** albireo's standard errors of K are close to the NSS errors for HD 127029
+(0.14 and 0.16 km/s against 0.13 and 0.13) and smaller on every other source whose fit
+converged, by factors of 1.2 to 16 (HD 79968: 0.03 and 0.07 km/s against 0.33 and 0.38).
+At that level they do not cover the differences from the ground-based orbits: the pulls of
+HD 79968 are −1.8 and +2.5. The model has no term for the field-of-view offset of 0.2 to
+0.4 km/s that a single Gaussian line-spread function leaves (D77), nor for template
+mismatch in the ground-based orbits, and a floor of a few tenths of a km/s should be added
+to the formal error of a bright source.
+
+**Where the two disagree.** HD 15064 and HD 29202 have K1 + K2 of 46 and 48 km/s (NSS 44
+and 53), at most about twice the RVS resolution element (c/R = 26.1 km/s). On the NSS orbits their
+lines are at most 55 and 44 km/s apart at the observed transits (2.1 and 1.7 resolution
+elements), and less than one element apart at 40 and 69 per cent of them; the periastron of
+HD 29202, where they would separate by 86 km/s, was not observed. albireo's K₂ of HD 15064
+is 2.3 km/s above the NSS value (7 combined standard errors) while its K₁ agrees to
+0.13 km/s, and both K of HD 29202 are 1.7 and 2.7 km/s below it (3.8 and 8.8), with e lower
+by 0.046 (10 NSS errors). Gaia's own double-lined velocities of these two sources scatter by
+0.85 to 1.9 km/s about the NSS orbit against formal errors of 0.14 to 0.20 km/s, and an
+orbit fitted to them with `rv_orbit()` gives K 18.76 / 25.40 and 26.87 / 28.07 km/s.
+Neither source has a ground-based double-lined orbit to decide between the two. albireo's
+K₁ and e of HD 15064 are 0.36 km/s and 0.003 from its single-lined ground-based orbit, the
+NSS values 0.22 km/s and 0.031. The residual z-score RMS of these two fits is 1.27 and 1.10,
+above the 0.98 to 1.02 of the well-separated sources, so the model does not describe the
+blended spectra to the noise.
+
+**OU Ser** is a contact binary (P = 0.297 d). Its ground-based orbit, from broadening
+functions, has q = 0.173; albireo gives K 48.6 and 222.0 km/s (q = 0.219) and NSS 61.2 and
+210.8 (q = 0.290). Two fixed spectra shifted in velocity do not describe a contact binary,
+whose components are tidally distorted and whose light fractions vary with phase, and
+neither result is a measurement of its orbit.
+
+**Three solutions the spectra do not reproduce.** HD 84759 has a published e = 0.991 and K
+of 0.6 and 3.3 km/s, so its lines are never more than 6.2 km/s apart at the observed
+transits, a quarter of a resolution element. The declared range is capped at 0.95, the
+largest eccentricity the `Disentangler` accepts; the fit stopped at the step cap at
+e = 0.942, and a warning now says that the range cannot contain the published value.
+BD+68 545A (16 transits, an `SB2ScanAngleK1` solution) stopped at the step cap with K of
+27.7 and 54.4 km/s against 39.3 and 42.2, and its conjunction at 0.049 P from the published
+one, the edge of the declared window: the spectra prefer a conjunction the published
+solution excludes. TYC 3257-628-1 (G_RVS 9.76) gives K 0.73 and
+3.0 km/s from the NSS values, but a period 4.8 published errors shorter and e = 0.297 against
+0.385 ± 0.048.
+
+**Near-circular orbits.** HD 339241 and TYC 7315-979-1 have published e = 0.012 ± 0.007 and
+0.011 ± 0.014, and their fits stopped at the step cap at e = 0.001 and 0.005, near the
+boundary of the range, where ω is undefined. Their K do not depend on where the optimizer
+stopped: with the conjunction from the phase scan they are the same to 0.003 km/s (in the
+exchanged order for HD 339241, below).
+
+**Periods.** Ten of the twelve fitted periods with a published error lie within 1.8 of its
+errors. HD 79968 lies 5.9 errors above (30.50327 d against 30.50163 ± 0.00028; the
+ground-based period, 30.5025 d, lies between them) and TYC 3257-628-1 4.8 errors below.
+
+### The noise model
+
+| Source | z RMS diag / AR(1) | σ_K₁ diag / AR(1) | σ_K₂ diag / AR(1) | K₁ diag − AR(1) | K₂ diag − AR(1) |
+|---|---|---|---|---|---|
+| HD 127029 | 0.86 / 1.00 | 0.145 / 0.144 | 0.159 / 0.158 | +0.01 | −0.01 |
+| HD 15064 | 1.15 / 1.27 | 0.022 / 0.019 | 0.130 / 0.115 | +0.02 | +0.26 |
+| HD 29202 | 0.96 / 1.10 | 0.131 / 0.117 | 0.126 / 0.112 | +0.10 | +0.11 |
+| HD 79968 | 0.88 / 1.02 | 0.037 / 0.034 | 0.077 / 0.071 | −0.00 | +0.02 |
+| HD 84759 | 1.15 / 1.28 | – | – | −0.00 | −0.00 |
+| BD-02 873 | 0.85 / 0.99 | 0.273 / 0.277 | 0.431 / 0.439 | −0.19 | −0.28 |
+| OU Ser | 0.85 / 1.00 | 0.922 / 0.992 | 1.123 / 1.207 | +0.02 | −0.05 |
+| HD 62112 | 0.83 / 0.98 | 0.565 / 0.608 | 0.753 / 0.811 | +0.00 | +0.01 |
+| BD+68 545A | 1.01 / 1.14 | 0.224 / 0.233 | 0.412 / 0.408 | −0.00 | +0.04 |
+| TYC 3257-628-1 | 0.85 / 1.01 | 0.999 / 1.037 | 0.845 / 0.854 | +0.08 | +0.02 |
+| TYC 5194-1205-1 | 0.85 / 1.01 | 0.666 / 0.651 | 0.669 / 0.665 | −0.16 | +0.23 |
+| HD 339241 | 0.86 / 1.02 | 0.740 / 0.775 | 0.847 / 0.888 | +0.03 | +0.05 |
+| TYC 7315-979-1 | 0.86 / 1.02 | 0.813 / 0.859 | 1.183 / 1.270 | +0.03 | +0.03 |
+| TX Her | 0.87 / 1.01 | 0.225 / 0.238 | 0.292 / 0.310 | +0.02 | −0.05 |
+
+The diagonal model keeps the published errors (`disentangler(noise_correlation=None)`), and
+its residual z-score RMS is 0.83 to 0.88 where the model describes the spectra, as the
+measured variance ratio of 0.726 predicts (0.85). The AR(1) model with the scaled errors
+gives 0.98 to 1.02 on the same sources. Where both Laplace approximations are valid, the
+standard errors of K from the two models differ by 0.3 to 13 per cent (the check fails at
+both fits of HD 84759, HD 339241 and TYC 7315-979-1, and at the diagonal fit of
+BD+68 545A; the standard errors of HD 84759 are not given). Where
+both fits converged, K differs by at most 0.11 km/s, except K₂ of HD 15064 (0.26 km/s, 2.2
+of its errors) and TYC 5194-1205-1 (0.16 and 0.23 km/s, a quarter and a third of its
+errors); the
+diagonal fits of BD-02 873 and OU Ser stopped at the step cap. This is the result the noise
+analysis predicted (D77): with the published errors the diagonal model's overstated
+variance offsets the correlation it ignores. The diagonal model with the scaled errors,
+which the module applied to every model before the review, would give errors 15 per cent
+smaller than the diagonal model's with the published errors and 4 to 21 per cent smaller
+than the AR(1) model's.
+
+[![Figure 3](reports/gaia-dr4/figures/fig05-noise-light.png#gh-light-mode-only)](reports/gaia-dr4/figures/fig05-noise-light.png)
+[![Figure 3](reports/gaia-dr4/figures/fig05-noise-dark.png#gh-dark-mode-only)](reports/gaia-dr4/figures/fig05-noise-dark.png)
+
+*Figure 3.* The two noise models on the fourteen sources, ordered by G_RVS (in brackets).
+(a) The residual z-score RMS of the AR(1) model with the scaled errors (circles) and of the
+diagonal model with the published errors (squares); open markers are fits that stopped at
+the step cap. The dashed lines mark 1 and the 0.85 that the measured variance ratio of 0.726
+predicts for the diagonal model. (b) The standard errors of K from the diagonal model
+relative to those from the AR(1) model (the primary blue, the secondary orange), where the
+Laplace approximation is valid at both fits.
+
+### Which star is which
+
+Exchanging the two components (their spectra, scaled by the light fractions, and their
+semi-amplitudes) and moving the conjunction to the other component's fits the spectra
+equally well, so the spectra do not identify the stars. The first pipeline run on
+HD 127029 located the conjunction by the phase scan and returned K_primary = 80.08 and
+K_secondary = 79.29 km/s, the published values in the reverse order. With the conjunction
+declared within 0.05 P of the solution's, the pipeline on the code of this section returns
+79.29 and 80.08, as does the script.
+
+With `--t-conj scan` on the fourteen sources the fit reached the same solution and
+identification as with the declared conjunction on eleven. It returned the exchanged
+identification on HD 339241, whose published K are 83.36 and 83.92 km/s (84.02 and 82.17
+against 82.17 and 84.02), and a different solution on HD 84759 (a conjunction 0.45 P away)
+and on BD+68 545A (K₂ = 33.4 km/s), both of which stop at the step cap in either mode. On
+the eleven sources where the two agree the scan took longer on every one, by a factor of 1.1
+to 3.8 (15 to 176 s against 8 to 163 s), and seven of its fourteen fits stopped at the step
+cap against four. Where the two
+semi-amplitudes are close (K₁/K₂ = 0.99 for both HD 127029 and HD 339241), which of the two
+equivalent optima a scan reaches depends on its starting point. The declared conjunction
+removes that choice, and is the default.
+
+[![Figure 4](reports/gaia-dr4/figures/fig06-identity-light.png#gh-light-mode-only)](reports/gaia-dr4/figures/fig06-identity-light.png)
+[![Figure 4](reports/gaia-dr4/figures/fig06-identity-dark.png#gh-dark-mode-only)](reports/gaia-dr4/figures/fig06-identity-dark.png)
+
+*Figure 4.* (a) The phase distance between the conjunctions of the two components against
+the eccentricity, for three arguments of periastron (the distance is the same at ω, ω +
+180°, −ω and 180° − ω), and the distance at the NSS e and ω of each source (points; HD
+84759, at e = 0.991 and 0.002 P, lies beyond the plotted range). The declared window is
+±0.05 P where the distance exceeds 0.1 P (dashed) and ± half the distance below it. (b) The
+ratio of the smaller to the larger NSS semi-amplitude of each source. The marker gives the
+outcome of the fit with the conjunction from the phase scan, compared with the fit with the
+declared conjunction: the same solution and identification (circles), the exchanged
+identification (diamond) or a different solution (crosses). Above 1/1.3 = 0.77 (dashed) the
+exchanged semi-amplitudes lie inside the ±30% ranges; above 0.7/1.3 = 0.54 (dotted) the
+ranges overlap.
+
+### Conclusions
+
+- On the nine sources whose lines separate by more than three resolution elements at the
+  observed transits, other than the contact binary OU Ser, the semi-amplitudes from the
+  disentangled DR4 spectra agree with the NSS values to within 1.9 combined standard errors (0.08 to 0.73 km/s
+  where the fit converged, up to 3.0 km/s where the NSS errors are 1.6 to 3.3 km/s, and up
+  to 1.2 km/s for the two near-circular fits that stopped at the step cap), and with the
+  ground-based orbits of the three of them that have errors to 0.2 to 1.1 km/s (0.9 and
+  1.9 km/s for the 1970 orbit of TX Her, which has none). Of the eight K of these four
+  ground-based orbits, albireo's are the closer in six and the NSS values in two.
+  albireo's formal errors are below the differences from the ground-based orbits at the
+  bright end; a floor of a few tenths of a km/s applies.
+- Where the lines never separate by more than about two resolution elements at the
+  observed transits, the disentangled K and e can differ from the NSS values by several of
+  their errors (K₂ of HD 15064, both K and e of HD 29202), the model leaves residuals above
+  the noise, and no independent orbit decides between the two.
+- Contact binaries, eccentricities above 0.95 and solutions from a few transits are outside
+  what this comparison validates; the period and eccentricity of TYC 3257-628-1
+  (G_RVS 9.76) were not reproduced.
+- The AR(1) model with `ERROR_SCALE` and the diagonal model with the published errors give
+  the same K to 0.11 km/s on most sources where both fits converged (0.26 km/s at most)
+  and standard errors that differ by 0.3 to 13 per cent; the AR(1) model has the residual z-score RMS of 1.
+- The declared conjunction keeps the published identification of the stars and saves time.
+  The phase scan returned the exchanged identification on HD 339241 in this run and on
+  HD 127029 in an earlier pipeline run.
