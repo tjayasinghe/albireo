@@ -671,6 +671,38 @@ def test_simplex_gradient_is_finite(punched_library):
     assert np.all(np.isfinite(grad)) and np.any(grad != 0.0)
 
 
+def test_simplex_extrapolation_does_not_depend_on_the_batch(library):
+    """Outside the hull of a lattice several simplices share the largest minimum barycentric
+    coordinate exactly, and their clipped weights give different spectra. The first of them
+    is taken, so a point gets the same spectrum alone, in a batch and in another order. With
+    a plain argmax the rounding decided, and these points moved by up to 0.02 in normalized
+    flux between one batch and blocks of 16 under jax 0.12.1, and by up to 1e-3 between one
+    batch and a point alone under jax 0.11."""
+    interpolator = library_interpolator(library, method="simplex")
+    points = np.array(
+        [[4310.0, 5.11, 0.57], [4560.0, 5.11, -0.43], [5310.0, 4.11, 0.57], [4060.0, 4.61, 0.57]]
+    )
+    transform = np.asarray(interpolator.transform)
+    simplices = np.asarray(interpolator.simplices)
+    origin, scale = np.asarray(interpolator.origin), np.asarray(interpolator.scale)
+    expected = []
+    for point in points:
+        x = (point - origin) / scale
+        first = np.einsum("sij,sj->si", transform[:, :3, :], x[None, :] - transform[:, 3, :])
+        bary = np.concatenate([first, 1.0 - first.sum(axis=1, keepdims=True)], axis=1)
+        least = bary.min(axis=1)
+        tied = np.flatnonzero(least >= least.max() - lib_mod.HULL_MARGIN_TOL)
+        assert least.max() < 0.0 and tied.size >= 2  # outside the hull, and a tie
+        weights = np.clip(bary[tied[0]], 0.0, None)
+        expected.append(weights / weights.sum() @ library.normalized[simplices[tied[0]]])
+    evaluate = jax.jit(jax.vmap(interpolator))
+    batch = np.asarray(evaluate(jnp.asarray(points))[0])
+    alone = np.concatenate([np.asarray(evaluate(jnp.asarray(p[None]))[0]) for p in points])
+    reordered = np.asarray(evaluate(jnp.asarray(points[::-1]))[0])[::-1]
+    for got in (batch, alone, reordered):
+        np.testing.assert_allclose(got, np.array(expected), rtol=0, atol=1e-12)
+
+
 def test_forcing_a_box_method_on_scattered_nodes_is_refused(punched_library):
     with pytest.raises(ValueError, match="complete axis-product grid"):
         library_interpolator(punched_library, method="cubic")
@@ -708,7 +740,10 @@ def test_crossval_evaluates_in_blocks_with_programs_it_keeps(library, compilatio
     """The held-out nodes are evaluated in blocks of a few, so that the gather of their
     stencils does not hold the library many times over, by programs that take the
     interpolator as an argument, so that a second call compiles nothing. Each node gets
-    the spectrum that one batch of every node gives it, bit for bit."""
+    the spectrum that one batch of every node gives it: bit for bit on the box path, and to
+    rounding on the barycentric path, whose contraction jax 0.12.1 compiles differently for
+    a block of 16 and a batch of 47 (the last bit moves). Several of the points lie outside
+    the hull, where simplices tie (test_simplex_extrapolation_does_not_depend_on_the_batch)."""
     for method in ("linear", "cubic", "simplex"):
         crossval_library(library, method=method)
         assert compilations(lambda method=method: crossval_library(library, method=method)) == 0
@@ -716,7 +751,10 @@ def test_crossval_evaluates_in_blocks_with_programs_it_keeps(library, compilatio
         points = library.nodes[::3] + np.array([60.0, 0.11, 0.07])  # 47 points, 3 blocks
         whole = np.asarray(jax.jit(jax.vmap(interpolator))(jnp.asarray(points))[0])
         blocks = lib_mod._in_node_blocks(lib_mod._normalized_spectra, interpolator, points)
-        assert np.array_equal(blocks, whole), method
+        if method == "simplex":
+            np.testing.assert_allclose(blocks, whole, rtol=0, atol=1e-12, err_msg=method)
+        else:
+            assert np.array_equal(blocks, whole), method
 
 
 def test_crossval_refuses_a_grid_too_small_to_split():

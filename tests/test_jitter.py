@@ -114,8 +114,13 @@ def test_jitter_equals_rescaling_the_inverse_variances(alpha):
     want = marginal_loglikelihood(rescaled, prior)
     got = marginal_loglikelihood(with_jitter(problem, alpha), prior)
     np.testing.assert_allclose(float(got.log_likelihood), float(want.log_likelihood), rtol=1e-12)
+    # The two routes round differently in the solve, so an element near zero is compared
+    # against the scale of the vector, not its own. Under jax 0.12.1 they differ by up to
+    # 1.2e-11 of the largest element (exactly zero under 0.11); a broken identity would differ
+    # at the scale of the jitter itself.
+    scale = float(np.max(np.abs(np.asarray(want.d_hat))))
     np.testing.assert_allclose(
-        np.asarray(got.d_hat), np.asarray(want.d_hat), rtol=1e-10, atol=1e-12
+        np.asarray(got.d_hat), np.asarray(want.d_hat), rtol=1e-10, atol=1e-9 * scale
     )
 
 

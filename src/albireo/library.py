@@ -653,7 +653,8 @@ class BoxInterpolator:
 
 # A hull vertex evaluates to a barycentric margin of either sign at the 1e-16 level (measured
 # -2.2e-16 over 400 triangulations of the test grids), so membership of the hull is decided
-# with this tolerance. A node outside a grid's hull has a margin of order 1e-2.
+# with this tolerance. A node outside a grid's hull has a margin of order 1e-2. The same
+# tolerance decides when two simplices' minimum coordinates are equal (SimplexInterpolator).
 HULL_MARGIN_TOL = 1e-12
 
 
@@ -668,10 +669,13 @@ class SimplexInterpolator:
 
     The triangulation is built once in NumPy. Under trace, barycentric coordinates are
     evaluated against every simplex by one batched affine map, and the containing simplex is
-    the one whose minimum coordinate is largest. This is a few thousand floating-point
-    operations for a realistic grid, and is jit- and vmap-safe with no callbacks. Outside the
-    hull the weights are clipped and renormalized, which extrapolates flat rather than
-    diverging. :meth:`hull_margin` is negative there, so the fit can detect it.
+    the one whose minimum coordinate is largest, the first of them where several are equal
+    within ``HULL_MARGIN_TOL``. This is a few thousand floating-point operations for a
+    realistic grid, and is jit- and vmap-safe with no callbacks. Outside the hull the
+    weights are clipped and renormalized, which extrapolates flat rather than diverging.
+    :meth:`hull_margin` is negative there, so the fit can detect it. Outside a lattice's
+    hull several simplices are commonly equal, and the rule makes the extrapolated spectrum
+    independent of rounding, and so of how the points are batched.
 
     A node is reproduced to rounding, not bit-for-bit: the barycentric coordinates are an
     affine transform applied to the point, so at a vertex they are ``1 - eps`` and ``eps``
@@ -706,7 +710,17 @@ class SimplexInterpolator:
 
     def __call__(self, labels):
         bary = self._barycentric(labels)
-        best = jnp.argmax(jnp.min(bary, axis=1))
+        least = jnp.min(bary, axis=1)
+        # On a lattice every simplex with a facet in the same hull plane has the same
+        # coordinate opposite that facet, the point's distance beyond the plane in lattice
+        # steps, so outside the hull several simplices can share the largest minimum
+        # coordinate exactly. Their clipped weights give different spectra (by up to 0.02 in
+        # normalized flux on the test grid), and with a plain argmax the rounding of the
+        # coordinates, which changes with the batch layout and the jax version, decided
+        # between them. The first simplex within HULL_MARGIN_TOL of the largest is taken
+        # instead. Inside the hull a tie is a point on a shared facet, where the simplices
+        # agree, so there the rule changes the result only at the rounding level.
+        best = jnp.argmax(least >= jnp.max(least) - HULL_MARGIN_TOL)
         weights = jnp.clip(bary[best], 0.0, None)
         weights = weights / jnp.sum(weights)
         idx = self.simplices[best]
@@ -869,8 +883,10 @@ def _in_node_blocks(function, interpolator, points) -> np.ndarray:
     The interpolator is an argument of the compiled function, not a constant of it, so one
     program serves every library of the same shapes. The last block is padded with copies
     of its last point to the length of the others, and the padding is dropped from the
-    result. Each point is evaluated as in one batch of all the points, bit for bit, except
-    a point evaluated alone, which on the barycentric path can differ in the last bit.
+    result. On the box path each point is evaluated as in one batch of all the points, bit
+    for bit. On the barycentric path it agrees to rounding: jax 0.12.1 compiles the
+    barycentric contraction differently for different batch sizes, which moves the last bit
+    (2.2e-16 at a flux of 1, measured on the test grid), as does evaluating a point alone.
     """
     points = np.asarray(points, dtype=np.float64)
     n = points.shape[0]

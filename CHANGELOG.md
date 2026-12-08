@@ -1186,6 +1186,31 @@ This file records what changed. The reasons are recorded elsewhere:
 
 ### Fixed
 
+- **The simplex interpolator outside the hull of a lattice.** `SimplexInterpolator` takes
+  the simplex whose smallest barycentric coordinate is largest. Outside the hull of a
+  lattice several simplices share that coordinate exactly (it is the point's distance
+  beyond the hull plane in lattice steps), and a plain `argmax` left the choice to the
+  rounding of the coordinates, which changes with the batch layout and the jax version.
+  The clipped weights of the tied simplices give different spectra: on the test grid a
+  point moved by up to 0.021 in normalized flux between one batch and blocks of 16 under
+  jax 0.12.1, and by up to 9.7e-4 between one batch and the point alone under jax 0.11.0.
+  The first simplex within `HULL_MARGIN_TOL` of the largest is now taken, so the
+  extrapolated spectrum no longer depends on rounding. Inside the hull a tie is a point on
+  a shared facet, where the simplices agree, and the result changes at most at the
+  rounding level; under jax 0.11.0 the 47 points of the test agree bit for bit with the
+  previous code in one batch. The interpolator is the default only for grids that are not
+  complete boxes (`method="auto"` takes the cubic on a box). The label fit's soft hull
+  barrier pushes a fit back inside the hull, but its optimizer steps outside the hull
+  evaluated these spectra. Found when jax 0.12.1 made
+  `test_crossval_evaluates_in_blocks_with_programs_it_keeps` fail in CI. On the
+  barycentric path that test now compares the blocks with one batch to rounding, since jax
+  0.12.1 compiles the contraction differently for the two batch sizes (the last bit
+  moves); the box paths stay bit-identical.
+- **A jitter test's tolerance.** `test_jitter_equals_rescaling_the_inverse_variances`
+  compared each element of `d_hat` to an absolute 1e-12. Under jax 0.12.1 the two routes
+  to the same likelihood round differently in the solve, by up to 1.2e-11 of the largest
+  element (zero under 0.11.0), so elements near 1e-3 failed. The absolute tolerance is now
+  1e-9 of the largest element.
 - **The windows of a nebular component at a nonzero velocity.** `Nebular(v_kms=u)` shifts
   the component by `u` (`nebular_v_kms` of `build_problem`), so its spectrum holds the lines
   at rest, but the `Disentangler` built the confining windows at `u`, `u` away from the
