@@ -40,6 +40,8 @@ Subcommands
 ``templates``  build the template of every atmosphere node the list needs, once
 ``measure``    measure every source of a list and write one record per source
 ``collect``    gather the per-source records into one per-transit and one per-source table
+``curves``     the chi-square of every transit of the faint reference stars on a grid of
+               velocities, for the test of an orbit fitted to the spectra themselves
 
 References
 ----------
@@ -108,6 +110,8 @@ VSINI_GRID = (
 NUISANCE_ORDER = 2
 STACK_RANGE_KMS = 500.0
 EPOCH_WINDOW_KMS = 200.0
+CURVE_HALF_RANGE_KMS = 320.0
+CURVE_SAMPLES = 320
 REALIGN_SPREAD_KMS = 2.5
 SELF_TEMPLATE_MIN_SNR = 25.0
 
@@ -734,6 +738,127 @@ def measure_source(
     return out
 
 
+def transit_curves(source_id: int, folder: Path) -> dict | None:
+    """The chi-square of every kept transit of one measured source on a grid of velocities.
+
+    The template, its broadening and its amplitude are those of the source's record, and
+    the chi-square is the one :func:`albireo.todcor` minimises for the transit (the template
+    at a fixed amplitude and a quadratic additive polynomial), evaluated at the integer
+    shifts of the template grid. The curves therefore have the step of that grid,
+    ``TEMPLATE_DV_KMS``, and their minima are the velocities of the record. The functions
+    that evaluate the chi-square at given shifts are internal to :mod:`albireo.todcor`.
+
+    Returns ``None`` for a source without a usable record. ``velocity`` is the logarithmic
+    shift of the first sample of the curves, which is common to the transits of a source.
+    """
+    import jax.numpy as jnp
+
+    from albireo.grids import log_doppler_shift
+    from albireo.todcor import (
+        _SHIFT_CHUNK,
+        _chi2_grid_fixed,
+        _compose,
+        _convolved_templates,
+        _lsf_key,
+        _pad_grid,
+        _prepare_epoch,
+        _round_up,
+        _terms_at,
+        _velocity_from_shift,
+    )
+
+    path = folder / f"{int(source_id)}.npz"
+    if not path.is_file():
+        return None
+    _, record = read_record(path)
+    if "vsini_used" not in record or "t_velocity" not in record:
+        return None
+    spectra = load_spectra(source_id)
+    good = np.isfinite(record["t_velocity"]) & ~record["t_at_edge"]
+    if spectra is None or good.sum() < 3:
+        return None
+    keep = record["kept"].astype(bool)
+    deviation = node_deviation(tuple(record["node"]))
+    vsini, amplitude = float(record["vsini_used"]), float(record["amplitude_used"])
+    centre = float(np.median(record["t_velocity"][good]))
+    grid = template_grid()
+    low = centre - CURVE_HALF_RANGE_KMS
+    first = float(np.asarray(log_doppler_shift(low, relativistic=grid.relativistic)))
+    start = math.ceil(first / grid.dx)
+    n_pad = _round_up(CURVE_SAMPLES, _SHIFT_CHUNK)
+    deltas = (start + np.arange(n_pad))[None, :].astype(np.int32)
+    curves = np.full((spectra.n_transits, CURVE_SAMPLES), np.nan, dtype=np.float32)
+    source = _source(spectra)
+    axis = None
+    for fov in (1, 2):
+        rows = np.flatnonzero(keep & (spectra.fov == fov))
+        if not rows.size:
+            continue
+        dataset = source.dataset(contaminated=True, transits=spectra.transit_id[rows])
+        template = make_template(amplitude * broadened(deviation, vsini, fov))
+        for position, row in enumerate(rows):
+            epoch = dataset[position]
+            stack, _ = _convolved_templates(
+                [template],
+                grid,
+                epoch.instrument,
+                None,
+                None,
+                epoch_sigma_kms=_lsf_key(epoch, None)[1],
+            )
+            work = _prepare_epoch(position, epoch, grid, NUISANCE_ORDER)
+            terms, _ = _terms_at(jnp.asarray(_pad_grid(stack)), work, deltas, None)
+            chi2 = np.asarray(_chi2_grid_fixed(*terms, jnp.asarray([1.0]))).reshape(-1)
+            curves[row] = chi2[:CURVE_SAMPLES] - np.nanmin(chi2[:CURVE_SAMPLES])
+            if axis is None:
+                shift, _ = _velocity_from_shift(
+                    grid, deltas[0, :CURVE_SAMPLES], dataset.frame, work.bary_pix
+                )
+                axis = np.asarray(_compose(shift, template.v_zero_kms, grid.relativistic))
+    if axis is None:
+        return None
+    have = np.isfinite(curves).all(axis=1)
+    return {
+        "source_id": np.full(int(have.sum()), int(source_id), dtype=np.int64),
+        "transit_id": spectra.transit_id[have].astype(np.int64),
+        "velocity": np.full(int(have.sum()), float(axis[0])),
+        "step": np.full(int(have.sum()), float(axis[1] - axis[0])),
+        "curve": curves[have],
+    }
+
+
+def command_curves(args) -> None:
+    """Chi-square curves of the transits of the faint reference stars of constant velocity."""
+    rows = read_sample(Path(args.sample))
+    chosen = []
+    for row in rows:
+        grvs, teff = _number(row.get("grvs", "")), _number(row.get("rv_template_teff", ""))
+        if row.get("ref_set") != args.reference or not args.low <= grvs < args.high:
+            continue
+        if 3700.0 <= teff < 6750.0:
+            chosen.append(int(row["source_id"]))
+    chosen = sorted(chosen)
+    folder = WORK / args.records
+    parts: dict[str, list] = {}
+    t0 = time.time()
+    for done, source_id in enumerate(chosen, 1):
+        try:
+            result = transit_curves(source_id, folder)
+        except ValueError as error:
+            print(f"{source_id}: {error}"[:200], flush=True)
+            continue
+        if result is not None:
+            for name, values in result.items():
+                parts.setdefault(name, []).append(values)
+        if done % 200 == 0:
+            print(f"[{done}/{len(chosen)}] {time.time() - t0:.0f} s", flush=True)
+    out = WORK / args.out / "curves.npz"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    np.savez(out, **{name: np.concatenate(values) for name, values in parts.items()})
+    total = sum(values.shape[0] for values in parts.get("curve", []))
+    print(f"{len(parts.get('curve', []))} sources, {total} transits -> {out}")
+
+
 def _half_range(values) -> float:
     """Half the 15.85-84.15 percentile range, the robust dispersion of the DR4 papers."""
     low, high = np.percentile(np.asarray(values, dtype=np.float64), [15.85, 84.15])
@@ -1023,6 +1148,14 @@ def main(argv=None) -> None:
     collect.add_argument("--records", default="records")
     collect.add_argument("--out", default="results")
     collect.set_defaults(run=command_collect)
+    curves = commands.add_parser("curves")
+    curves.add_argument("sample")
+    curves.add_argument("--records", default="records")
+    curves.add_argument("--out", default="results")
+    curves.add_argument("--reference", default="apogee")
+    curves.add_argument("--low", type=float, default=12.0)
+    curves.add_argument("--high", type=float, default=14.0)
+    curves.set_defaults(run=command_curves)
     args = parser.parse_args(argv)
     args.run(args)
 

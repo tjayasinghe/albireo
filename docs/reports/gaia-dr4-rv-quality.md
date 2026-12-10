@@ -11,8 +11,8 @@ pipeline. The results are set against the statements of the DR4 papers ([Blomme 
 (2026)](https://arxiv.org/abs/2612.05093), [Lobel et al.
 (2026)](https://arxiv.org/abs/2612.02866), [Fabricius et al.
 (2026)](https://arxiv.org/abs/2612.02792)). The page and its figures are written by
-`scripts/gaia_dr4_rv_quality_write.py` from the result tables (albireo fa1f533, 2026-12-10
-UTC); the values of the papers are entered as read.
+`scripts/gaia_dr4_rv_quality_write.py` from the result tables (albireo dd70ee4 with
+uncommitted changes, 2026-12-10 UTC); the values of the papers are entered as read.
 
 ## Summary
 
@@ -63,6 +63,19 @@ UTC); the values of the papers are entered as read.
    is 99.7 percent brighter than G_RVS = 9, 76 percent at 12.5 to 13 and 5 percent at 13.5
    to 14. Among valid velocities, pairs of transits that disagree by more than five
    published errors are 0.2 percent at G_RVS = 10, 1.1 at 12, 2.3 at 13 and 6.4 at 13.5.
+9. **Flagged transits.** For APOGEE stars of constant velocity, 64 percent of the transits
+   are flagged invalid at G_RVS 13 to 13.5 and 95 percent at 13.5 to 14. Of the velocities
+   published for flagged transits, 78 and 69 percent lie within 200 km/s of the source
+   velocity, and those hold 0.57 and 4.4 times the information of the valid velocities (0.54
+   and 4.0 under a simpler model of the residuals). The velocities of this study on the same
+   transits hold 0.48 and 4.2. Neither improves on the published source velocity as the
+   velocity of a star.
+10. **Orbits at the faint end.** An orbit fitted to the spectra themselves, through the
+   chi-square of each transit over velocity, gives the semi-amplitude at a known ephemeris
+   with an error of 2.5 km/s at G_RVS 13 to 13.5, against 3.1 from the epoch velocities of
+   this study, 3.1 from all published epoch velocities and 4.5 from the valid ones, for the
+   same stars. The test was made on stars of constant velocity and with their validity
+   flags.
 
 ## Data
 
@@ -460,7 +473,7 @@ against 2 to 8 percent of the valid ones brighter than G_RVS = 13.5. In the last
 magnitude, where 5 percent of the transits are valid, 26 percent of the valid velocities are
 that far from the median. Stars of variable velocity are in both groups. A fit of this study
 finds a minimum inside its window for nearly every transit, which is not evidence of a
-correct velocity.
+correct velocity; the next section tests those velocities against reference stars.
 
 | G_RVS | transits | valid (%) | velocity published (%) | albireo minimum (%) | invalid, beyond 3σ (%) | valid, beyond 3σ (%) |
 |---|---|---|---|---|---|---|
@@ -496,6 +509,194 @@ published velocity, and with a minimum in this study. Middle: pairs of valid tra
 disagree by more than 5 and 10 published errors. Right: for source velocities from combined
 correlation functions, the source velocity minus the median of the star's epoch velocities,
 and each of the two minus APOGEE.*
+
+## Flagged transits against reference velocities
+
+The validity flag removes most transits fainter than G_RVS = 13, and the previous section
+could not say what the removed transits contain. For a star of constant velocity with a
+ground-based reference, the velocity of a transit minus the reference is the error of that
+transit, however it was measured. The test uses the 2,949 APOGEE stars of the second test
+with G_RVS 12 to 14 and a template between 3700 and 6750 K, in four bins of half a
+magnitude; 46 to 54 percent of them are giants. Few transits are flagged in the brightest
+bin, which serves as a control, and the values in the text are for the three fainter bins in
+order unless stated. The pipeline flags 21, 64 and 95 percent of the transits of these
+stars, against 24, 67 and 96 percent for all cool stars of the sample, and the median
+signal-to-noise ratio per sample of their transits is 2.21, 1.46 and 0.97, against 2.21,
+1.45 and 0.96. Of the flags, 85 to 92 percent are raised by the outlier probability of the
+transit, and 8 to 15 percent of the flagged transits have no published velocity. Transits
+with a spectrum and no row in the published table, 0.2 to 0.9 percent, are left out.
+
+**Content of the flagged transits.** The residuals of the flagged transits peak at the
+reference velocity, with wings that fall with distance from it out to the edge of the window
+(Fig. 13, left). They were fitted with three components: a Gaussian core and a wider
+Gaussian, each of a width proportional to the error of the transit, and a background uniform
+over ±200 km/s, the search window of one transit in this study. The wider Gaussian is
+required: without it twice the log-likelihood is lower by 416 to 1,855 for the flagged sets
+and by 154 to 2,479 for the valid ones. For the velocities of this study on the flagged
+transits the core holds 61, 53 and 40 percent at 0.90, 0.81 and 0.73 times the formal error,
+the wider component 28, 32 and 35 percent at 3.3, 3.0 and 2.6 times the error, and the
+background 11, 15 and 25 percent. The published velocities of the flagged transits have the
+same structure: 24, 22 and 31 percent lie more than 200 km/s from the published source
+velocity, and the others divide into 63, 55 and 47 percent in the core, 27, 34 and 36
+percent in the wider component and 11, 12 and 17 percent in the background. The valid
+published velocities have the first two components as well, with 15 to 25 percent in the
+wider one, and a background of 0.3 to 1.1 percent. Where both velocities of a flagged
+transit exist they agree within 10 km/s for 78 to 84 percent of the transits. The fit does
+not separate the core from the wider component sharply, and their shares are a description
+of the distribution, not a count of measurements.
+
+**Information.** A velocity that may be a measurement or a spurious minimum carries less
+information than the measurement alone, because the two cannot be told apart with certainty.
+The Fisher information on a constant velocity was computed for every transit from the fitted
+components and summed over the transits of a bin. In units of the valid published velocities
+of the bin, the flagged published velocities within the window hold 0.05, 0.57 and 4.4, the
+velocities of this study on the same transits 0.04, 0.48 and 4.2, and the velocities of this
+study on every flagged transit 0.06, 0.59 and 5.4 (table and Fig. 13, middle). A model
+without the wider component gives 0.05, 0.54 and 4.0 for the first, 0.05, 0.50 and 4.0 for
+the second and 0.06, 0.62 and 5.3 for the third. On the transits that both measured, the
+velocities of this study hold 4 to 19 percent less than the published ones. The third set is
+larger because the search of this study is confined to 200 km/s about the velocity of the
+star's mean spectrum, which yields a velocity for the transits that have no published
+velocity or one outside the window. That gain comes from the prior, not from a more precise
+measurement.
+
+| G_RVS | stars | flagged (%) | error, valid (km/s) | error, flagged (km/s) | DR4, flagged | albireo, same transits | albireo, all flagged |
+|---|---|---|---|---|---|---|---|
+| 12–12.5 | 706 | 3 | 4.1 | 8.3 | 0.00 | 0.00 | 0.01 |
+| 12.5–13 | 841 | 21 | 6.1 | 11.2 | 0.05 | 0.04 | 0.06 |
+| 13–13.5 | 851 | 64 | 8.7 | 13.0 | 0.57 | 0.48 | 0.59 |
+| 13.5–14 | 551 | 95 | 11.3 | 17.5 | 4.4 | 4.2 | 5.4 |
+
+*APOGEE stars of constant velocity. The error is the Gaussian error that carries the
+information of one published velocity, the inverse square root of that information. The last
+three columns give the information of the flagged transits in units of that of the valid
+published velocities of the bin, under the model of three components.*
+
+**One velocity per star.** At G_RVS 13 to 13.5, for the 797 stars with at least three
+velocities of every kind, the median of the valid published epoch velocities scatters about
+APOGEE by 3.30 km/s, the median of all published epoch velocities within the window by 2.45
+and the median of all epoch velocities of this study by 2.64. At 13.5 to 14 only 33 percent
+of the stars have three valid transits; for those 182 stars the three values are 6.3, 3.8
+and 3.0 km/s. For the same stars the published source velocity, from the combined
+correlation functions of all transits, scatters by 1.81 and 2.29 km/s in the two bins, and
+the velocity of this study on the mean spectrum by 1.84 and 2.25 (Fig. 13, right). For all
+stars of the two bins the source velocity scatters by 1.88 and 2.76 km/s, the velocity on
+the mean spectrum by 1.96 and 2.80, the median of all published epoch velocities within the
+window by 2.66 and 4.78, and the median of all epoch velocities of this study by 2.72 and
+4.46. A velocity measured once on the combined data is more precise than the median of the
+velocities of single transits by a factor of 1.3 to 1.7: at a signal-to-noise ratio near one
+per sample the lowest minimum of a single transit is not always at the velocity of the star.
+
+**Selection by this study.** If the transits are ranked by the detection statistic of the
+fit of this study and as many are kept as the flag keeps, the velocities of this study on
+the kept transits are 7.1, 10.1 and 16.0 km/s wide, with 3.0, 7.4 and 17.0 percent beyond 30
+km/s. On the transits the flag keeps they are 7.2, 10.3 and 13.4 km/s wide, with 3.0, 6.2
+and 10.1 percent beyond 30 km/s. The two selections are equivalent at G_RVS 12.5 to 13.
+Fainter, the flag of the pipeline removes more of the distant values, and at 13.5 to 14 it
+gives the narrower distribution.
+
+**Reading.** On the flagged transits with a published velocity inside the window, the second
+measurement holds no more information than the published velocity. The velocities it
+supplies for the other flagged transits raise the information of the flagged transits, over
+that of the published flagged velocities, by 3 and 24 percent at G_RVS 13 to 13.5 and 13.5
+to 14 (15 and 35 percent without the wider component). The published epoch table holds most
+of the information that a selection by the flag leaves out. It is recovered by keeping the
+flagged velocities within a window about the source velocity and fitting them with a model
+that allows for wide and spurious values. For the mean velocity of a star neither set of
+epoch velocities improves on the published source velocity.
+
+[![Figure 13](gaia-dr4-rv-quality/figures/fig13-flagged-light.png#only-light)](gaia-dr4-rv-quality/figures/fig13-flagged-light.png)
+[![Figure 13](gaia-dr4-rv-quality/figures/fig13-flagged-dark.png#only-dark)](gaia-dr4-rv-quality/figures/fig13-flagged-dark.png)
+
+*Figure 13. Transits flagged invalid, for APOGEE stars of constant velocity. Left: velocity
+of a transit minus the APOGEE velocity at G_RVS 13 to 13.5, for the valid and the flagged
+published velocities and for the velocities of this study on the flagged transits. Middle:
+information of the flagged transits in units of that of the valid published velocities,
+under the model of three components. Right: scatter about APOGEE of one velocity per star,
+from epoch velocities and from combined data, for the stars with at least three valid
+transits.*
+
+## Orbits at the faint end
+
+A velocity measured on combined data is more precise than a combination of the velocities of
+single transits. For a binary the mean spectrum cannot be formed, because the lines move,
+but the transits can be combined through an orbit: the chi-square of each transit against
+the template is evaluated on a grid of velocities, and the orbit is fitted by minimising the
+sum of those curves at the velocities it predicts. This is a fit of the orbit to the spectra
+themselves, with no velocity per transit. It was compared with three fits to velocities on
+the reference stars of the last section. A circular orbit of known period and phase, with
+the systemic velocity and the semi-amplitude K free, was fitted to every star for 4
+ephemerides, with periods between 0.5 and 100 d drawn uniformly in the logarithm and random
+phases. The stars are constant, so the fitted amplitude is the error of an amplitude. Adding
+an orbit of amplitude K to the data moves each objective by K along the amplitude, so the
+statistic that compares an injected orbit with a constant velocity follows from the same
+fit. The data keep the noise of the real spectra; the template, the centre of each search
+window and the validity flags are those of a constant star. The fits to velocities use the
+three components of the last section, separately for valid and flagged transits, and need at
+least 5 transits. An orbit counts as detected where the statistic exceeds the value that 1
+percent of the fits of the same kind exceed without an orbit.
+
+**Error of the amplitude.** At G_RVS 13 to 13.5 the error of K is 4.5 km/s from the valid
+published velocities, which allow a fit for 88 percent of the stars with a median of 13
+transits, 3.3 from all published velocities within the window, 3.4 from the epoch velocities
+of this study and 2.7 from the fit to the spectra, the last three for all stars of the bin
+(table and Fig. 14, left). For the stars that the valid velocities allow, the four errors
+are 4.5, 3.1, 3.1 and 2.5 km/s. At 13.5 to 14 the valid published velocities allow a fit for
+17 percent of the stars, with an error of 8.5 km/s where the other three give 4.1, 3.4 and
+3.2 km/s for the same stars. For all stars of the bin the three give 6.8, 5.8 and 4.3 km/s,
+with a fit for 96, 100 and 100 percent. At 12 to 12.5, where few transits are flagged, the
+four errors are 1.22 to 1.30 km/s.
+
+| G_RVS | stars | error of K: DR4 valid | DR4 all | albireo epochs | spectra | half detected at K: DR4 valid | DR4 all | albireo epochs | spectra |
+|---|---|---|---|---|---|---|---|---|---|
+| 12–12.5 | 706 | 1.2 | 1.2 | 1.3 | 1.2 | <5 | <5 | <5 | <5 |
+| 12.5–13 | 841 | 2.0 | 1.9 | 2.1 | 1.8 | <5 | <5 | 5 | <5 |
+| 13–13.5 | 851 | 4.5 | 3.3 | 3.4 | 2.7 | 14 | 9 | 8 | 7 |
+| 13.5–14 | 551 | 8.5 | 6.8 | 5.8 | 4.3 | >80 | 18 | 15 | 10 |
+
+*Circular orbit at a known ephemeris on APOGEE stars of constant velocity, in km/s. The
+error of K is the dispersion of the fitted amplitude over the stars with a fit, which for
+the valid published velocities are 88 percent of the stars at 13 to 13.5 and 17 percent at
+13.5 to 14. The last four columns give the amplitude at which half of all stars of the bin
+are detected; a star without a fit counts as not detected.*
+
+**Detection.** Half of the orbits are detected at K = 14, 9, 8 and 7 km/s in the same order
+at G_RVS 13 to 13.5, and at 18, 15 and 10 km/s for the last three at 13.5 to 14 (Fig. 14,
+middle and right). With the valid published velocities the share detected at 13.5 to 14 does
+not exceed 17 percent at any amplitude, because most stars have too few valid transits for a
+fit.
+
+**Reading.** For all stars of a bin, the error of K from the fit to the spectra is smaller
+than that of the better of the two fits to all epoch velocities by a factor of 1.24 at G_RVS
+13 to 13.5 and 1.36 at 13.5 to 14. For the stars that the valid published velocities allow,
+745 and 92 of them, the two factors are 1.22 and 1.08, and against the valid velocities
+themselves 1.8 and 2.7. At 13.5 to 14 the gain over a fit to all epoch velocities therefore
+comes mostly from the stars with fewer than 5 valid transits. At 12 to 12.5 the four fits
+are equivalent. The components of the fits to velocities were fitted to the residuals of the
+same stars against APOGEE, which favours those fits. For the velocity of a star in the last
+section, the mean spectrum is more precise than the median of the epoch velocities of this
+study by 1.4 and 1.6 for all stars of the two bins, a comparison that does not rest on the
+model of the residuals. The fits to velocities give every transit of a class the same
+components. A model that sets them transit by transit was not tried; it could come closer to
+the fit to the spectra, which weighs each transit through the shape of its curve. No fit to
+a table of epoch velocities with a model of the residuals by class reached the fit to the
+spectra, which needs the spectra and a template. The test covers single-lined stars,
+circular orbits and a known ephemeris, with an amplitude small against the 200 km/s window.
+The validity flags, the template, the rotational broadening and the centre of each search
+window are those of constant stars. If the outlier probability that raises most flags
+responds to the spread of the velocities of a source, an orbit moves transits from the valid
+to the flagged set and the fits to the published velocities do worse than shown here; the
+fit to the spectra uses no flag. A search in period, eccentric orbits and stars with two
+sets of lines were not tested.
+
+[![Figure 14](gaia-dr4-rv-quality/figures/fig14-orbits-light.png#only-light)](gaia-dr4-rv-quality/figures/fig14-orbits-light.png)
+[![Figure 14](gaia-dr4-rv-quality/figures/fig14-orbits-dark.png#only-dark)](gaia-dr4-rv-quality/figures/fig14-orbits-dark.png)
+
+*Figure 14. An orbit at a known ephemeris, fitted to APOGEE stars of constant velocity in
+four ways. Left: error of the semi-amplitude for the stars with a fit; an open symbol marks
+a fit that fewer than half of the stars allow. Middle and right: share of all stars of the
+bin for which an orbit of the given semi-amplitude is detected, at G_RVS 13 to 13.5 and 13.5
+to 14. The colours are those of the left panel.*
 
 ## Conventions and flags
 
@@ -574,6 +775,14 @@ were taken from a figure, with an uncertainty of 5 to 10 percent on logarithmic 
   percent of them in one cluster. No B star enters it.
 - Values of the papers read from figures carry the reading error; the reference sample of
   the validation figures is described in a technical note that was not available.
+- The tests of the flagged transits and of orbits use APOGEE stars of constant velocity,
+  about half of them giants. The information of a set of velocities rests on a model of its
+  residuals with three components, fitted against the same references; without the wider
+  component the relative information of the flagged transits changes by up to 10 percent.
+  The search of this study is centred on the velocity of the star's mean spectrum, and the
+  published flagged velocities are kept within the same window about the source velocity. No
+  binary enters either test, and the orbit test takes the validity flags of the constant
+  stars as they are.
 
 ## Reproduction
 
@@ -590,6 +799,7 @@ python scripts/gaia_dr4_rv_quality_bulk.py epochs
 python scripts/gaia_dr4_rv_quality.py templates .cache/gaia_dr4_rv_quality/sample.csv
 python scripts/gaia_dr4_rv_quality.py measure .cache/gaia_dr4_rv_quality/sample.csv --jobs 8
 python scripts/gaia_dr4_rv_quality.py collect .cache/gaia_dr4_rv_quality/sample.csv
+python scripts/gaia_dr4_rv_quality.py curves .cache/gaia_dr4_rv_quality/sample.csv
 python scripts/gaia_dr4_rv_quality_report.py reduce
 python scripts/gaia_dr4_rv_quality_report.py analyse
 python scripts/gaia_dr4_rv_quality_figures.py

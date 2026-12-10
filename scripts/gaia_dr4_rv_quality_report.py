@@ -1728,6 +1728,540 @@ def tier2_floor(transits: dict, sources: dict) -> dict:
     return out
 
 
+# ---------------------------------------------------------------------------
+# Tier 2: the transits the pipeline flags invalid, and orbits at the faint end
+# ---------------------------------------------------------------------------
+
+FLAG_BINS = ((12.0, 12.5), (12.5, 13.0), (13.0, 13.5), (13.5, 14.0))
+FLAG_WINDOW_KMS = 200.0  # half width of the search of one transit in the albireo measurement
+BIT_OUTLIER, BIT_NO_VELOCITY = 9, 11  # of rv_invalid_reason
+ORBIT_PERIODS_D = (0.5, 100.0)
+ORBIT_DRAWS = 4
+ORBIT_AMPLITUDES_KMS = (5.0, 10.0, 15.0, 20.0, 30.0, 40.0, 60.0, 80.0)
+ORBIT_FALSE_ALARM = 0.01
+ORBIT_MIN_TRANSITS = 5
+ORBIT_METHODS = ("gaia_valid", "gaia_all", "albireo_epochs", "joint")
+
+
+def _mixture_density(residual, sigma, params):
+    """Two Gaussians of widths proportional to ``sigma`` and a uniform background.
+
+    ``params`` holds the share and relative width of the core and of the wide component;
+    the rest of the transits are uniform over the window.
+    """
+    core, scale, wide, wide_scale = params
+    norm = np.sqrt(2.0 * np.pi)
+    narrow, broad = scale * sigma, wide_scale * sigma
+    density = core * np.exp(-0.5 * (residual / narrow) ** 2) / (norm * narrow)
+    density = density + wide * np.exp(-0.5 * (residual / broad) ** 2) / (norm * broad)
+    return density + (1.0 - core - wide) / (2.0 * FLAG_WINDOW_KMS)
+
+
+def fit_mixture(residual, sigma, wide: bool = True) -> tuple[tuple[float, ...], float]:
+    """Components of velocity residuals by maximum likelihood, and twice the log-likelihood.
+
+    The fit is made in the share of the core, its relative width, the share of the wide
+    component among the other transits and the ratio of the two widths, which keeps the
+    three shares positive and the wide component wider than the core. With ``wide`` false
+    the wide component is absent.
+    """
+    from scipy.optimize import minimize
+
+    def components(p):
+        return (p[0], p[1], (1.0 - p[0]) * p[2], p[1] * p[3])
+
+    def negative(p):
+        return -float(np.sum(np.log(_mixture_density(residual, sigma, components(p)))))
+
+    def best_of(starts, bounds):
+        results = [minimize(negative, s, method="L-BFGS-B", bounds=bounds) for s in starts]
+        return min(results, key=lambda result: result.fun)
+
+    closed = ((0.01, 0.999), (0.3, 6.0), (0.0, 0.0), (3.0, 3.0))
+    two = best_of(((0.9, 1.1, 0.0, 3.0), (0.6, 1.3, 0.0, 3.0), (0.3, 1.0, 0.0, 3.0)), closed)
+    if not wide:
+        return components(two.x), -2.0 * float(two.fun)
+    a, s = float(two.x[0]), float(two.x[1])
+    starts = (
+        (a, s, 1e-3, 3.0),
+        (0.75 * a, 0.8 * s, 0.6, 3.0),
+        (0.6 * a, 0.75 * s, 0.8, 3.0),
+        (0.9 * a, 0.9 * s, 0.5, 2.5),
+        (a, s, 0.3, 4.0),
+    )
+    opened = ((0.01, 0.999), (0.3, 6.0), (0.0, 0.999), (1.5, 12.0))
+    three = best_of(starts, opened)
+    return components(three.x), -2.0 * float(three.fun)
+
+
+def mixture_information(sigma, params, cap: int = 3000) -> float:
+    """Mean Fisher information on the velocity of one transit of the mixture, (km/s)^-2.
+
+    A velocity that is a measurement, a measurement of a wider distribution or a spurious
+    minimum anywhere in the window carries less information than the measurement alone,
+    because the three cannot be told apart with certainty. The integral is evaluated per
+    transit, on at most ``cap`` of them.
+    """
+    core, scale, wide, wide_scale = params
+    sigma = np.asarray(sigma, dtype=np.float64)
+    if sigma.size > cap:
+        sigma = np.random.default_rng(3).choice(sigma, cap, replace=False)
+    x = np.linspace(-FLAG_WINDOW_KMS, FLAG_WINDOW_KMS, 4001)
+    step = x[1] - x[0]
+    norm = np.sqrt(2.0 * np.pi)
+    total = 0.0
+    for value in sigma:
+        narrow, broad = scale * value, wide_scale * value
+        first = core * np.exp(-0.5 * (x / narrow) ** 2) / (norm * narrow)
+        second = wide * np.exp(-0.5 * (x / broad) ** 2) / (norm * broad)
+        density = first + second + (1.0 - core - wide) / (2.0 * FLAG_WINDOW_KMS)
+        slope = first * x / narrow**2 + second * x / broad**2
+        total += float(np.sum(slope**2 / density) * step)
+    return total / sigma.size
+
+
+def _mixture_cell(residual, sigma) -> dict:
+    """Width, components and information of one set of velocity residuals."""
+    good = np.isfinite(residual) & np.isfinite(sigma) & (sigma > 0)
+    residual, sigma = residual[good], sigma[good]
+    if residual.size < 100:
+        return {"n": int(residual.size)}
+    params, likelihood = fit_mixture(residual, sigma)
+    simple, likelihood_simple = fit_mixture(residual, sigma, wide=False)
+    information = mixture_information(sigma, params)
+    median = float(np.median(sigma))
+    return {
+        "n": int(residual.size),
+        "width": width(residual),
+        "pull": width(residual / sigma),
+        "error": median,
+        "beyond_30": float(np.mean(np.abs(residual) > 30.0)),
+        "core": params[0],
+        "scale": params[1],
+        "wide": params[2],
+        "wide_scale": params[3],
+        "background": 1.0 - params[0] - params[2],
+        "core_width": params[1] * median,
+        "wide_width": params[3] * median,
+        "information": information,
+        "equivalent_error": float(1.0 / np.sqrt(information)),
+        # the model without the wide component, to show what depends on the model
+        "improvement": likelihood - likelihood_simple,
+        "simple_core": simple[0],
+        "simple_scale": simple[1],
+        "simple_information": mixture_information(sigma, simple),
+    }
+
+
+def _faint_reference(transits: dict, sources: dict) -> dict:
+    """Selections shared by the two tests at the faint end."""
+    row = transits["row"]
+    reference = sources["ref_rv"][row]
+    star = (sources["ref_set"] == "apogee")[row] & np.isfinite(reference)
+    star &= (transits["teff"] >= 3700.0) & (transits["teff"] < 6750.0)
+    sigma_a, sigma_g = transits["t_sigma_ivar"], transits["g_radial_velocity_error"]
+    with np.errstate(invalid="ignore"):
+        measured = transits["ok"] & np.isfinite(sigma_a) & (sigma_a > 0)
+        published = np.isfinite(transits["v_g"]) & np.isfinite(sigma_g) & (sigma_g > 0)
+    centre = np.where(
+        sources["radial_velocity_single_is_valid"], sources["radial_velocity_single"], np.nan
+    )
+    with np.errstate(invalid="ignore"):
+        near = published & (np.abs(transits["v_g"] - centre[row]) < FLAG_WINDOW_KMS)
+    order = np.argsort(row, kind="stable")
+    index = np.arange(sources["source_id"].size)
+    return {
+        "reference": reference,
+        "star": star,
+        "measured": measured,
+        "published": published,
+        "near": near,
+        "order": order,
+        "first": np.searchsorted(row[order], index),
+        "last": np.searchsorted(row[order], index, side="right"),
+    }
+
+
+def tier2_flagged(transits: dict, sources: dict) -> dict:
+    """The transits flagged invalid at the faint end, against APOGEE velocities.
+
+    For reference stars of constant velocity the residual of a transit against the
+    reference is a direct measure of its error. The residuals of the flagged transits are
+    described as two Gaussians and a uniform background over the search window, for the
+    published velocities (within the window about the source velocity) and for the albireo
+    velocities, and the information of each set is given relative to the valid transits.
+    A transit with a spectrum and no row in the published table is neither valid nor
+    flagged and is left out.
+    """
+    sel = _faint_reference(transits, sources)
+    reference, star, measured = sel["reference"], sel["star"], sel["measured"]
+    published, near, valid = sel["published"], sel["near"], transits["valid"]
+    sigma_a, sigma_g = transits["t_sigma_ivar"], transits["g_radial_velocity_error"]
+    reason, matched = transits["g_rv_invalid_reason"], transits["g_matched"]
+    with np.errstate(over="ignore", invalid="ignore"):
+        stack = C_KMS * np.expm1(sources["stack_velocity"] / C_KMS)
+    source_velocity = np.where(
+        sources["radial_velocity_single_is_valid"], sources["radial_velocity_single"], np.nan
+    )
+    rng = np.random.default_rng(17)
+    bins = []
+    for low, high in FLAG_BINS:
+        inside = star & (transits["grvs"] >= low) & (transits["grvs"] < high)
+        zero_a = float(np.median((transits["v_a"] - reference)[inside & measured & valid]))
+        zero_g = float(np.median((transits["v_g"] - reference)[inside & published & valid]))
+        res_a = transits["v_a"] - reference - zero_a
+        res_g = transits["v_g"] - reference - zero_g
+        flagged = inside & matched & ~valid
+        cell = {
+            "g_low": low,
+            "g_high": high,
+            "n_transits": int(inside.sum()),
+            "unmatched_share": float((inside & ~matched).sum() / inside.sum()),
+            "flagged_share": float(flagged.sum() / (inside & matched).sum()),
+            "outlier_share": float(np.mean(((reason[flagged] >> BIT_OUTLIER) & 1) == 1)),
+            "no_velocity_share": float(np.mean(~published[flagged])),
+            "measured_share": float((flagged & measured).sum() / max(flagged.sum(), 1)),
+            "outside_share": float(
+                1.0 - (flagged & near).sum() / max((flagged & published).sum(), 1)
+            ),
+            "gaia_valid": _mixture_cell(
+                res_g[inside & valid & near], sigma_g[inside & valid & near]
+            ),
+            "albireo_valid": _mixture_cell(
+                res_a[inside & valid & measured], sigma_a[inside & valid & measured]
+            ),
+            "gaia_flagged": _mixture_cell(res_g[flagged & near], sigma_g[flagged & near]),
+            "albireo_flagged": _mixture_cell(
+                res_a[flagged & measured], sigma_a[flagged & measured]
+            ),
+            "albireo_flagged_same": _mixture_cell(
+                res_a[flagged & near & measured], sigma_a[flagged & near & measured]
+            ),
+        }
+        for key, out in (("information", "relative"), ("simple_information", "relative_simple")):
+            base = cell["gaia_valid"][key] * cell["gaia_valid"]["n"]
+            for name in (
+                "albireo_valid",
+                "gaia_flagged",
+                "albireo_flagged",
+                "albireo_flagged_same",
+            ):
+                if key in cell[name]:
+                    cell[name][out] = cell[name][key] * cell[name]["n"] / base
+        # the whole sample of the bin, for the comparison with the reference stars
+        every = (transits["grvs"] >= low) & (transits["grvs"] < high)
+        every &= (transits["teff"] >= 3700.0) & (transits["teff"] < 6750.0)
+        cell["flagged_share_sample"] = float(np.mean(~valid[every & matched]))
+        cell["snr"] = float(np.nanmedian(transits["snr_median"][inside]))
+        cell["snr_sample"] = float(np.nanmedian(transits["snr_median"][every]))
+        giants = sources["rv_template_logg"][np.unique(transits["row"][inside])] < 3.8
+        cell["giant_share"] = float(np.mean(giants))
+        edges = np.arange(-FLAG_WINDOW_KMS, FLAG_WINDOW_KMS + 1.0, 5.0)
+        cell["histogram"] = {
+            "edges": edges.tolist(),
+            "gaia_valid": np.histogram(res_g[inside & valid & published], edges)[0].tolist(),
+            "gaia_flagged": np.histogram(res_g[flagged & published], edges)[0].tolist(),
+            "albireo_flagged": np.histogram(res_a[flagged & measured], edges)[0].tolist(),
+            "n_gaia_valid": int((inside & valid & published).sum()),
+            "n_gaia_flagged": int((flagged & published).sum()),
+            "n_albireo_flagged": int((flagged & measured).sum()),
+        }
+        both = flagged & near & measured
+        difference = np.abs(transits["v_a"] - transits["v_g"])[both]
+        cell["agree_10"] = float(np.mean(difference < 10.0))
+        # a cut on the detection statistic of albireo that keeps as many transits as the flag;
+        # it is compared with the flag on the same velocities (the cell ``albireo_valid``)
+        kept = int((inside & valid & measured).sum())
+        statistic = np.where(inside & measured, transits["t_delta_chi2"], -np.inf)
+        chosen = np.argsort(statistic)[::-1][:kept]
+        cell["cut_width"] = width(res_a[chosen])
+        cell["cut_beyond_30"] = float(np.mean(np.abs(res_a[chosen]) > 30.0))
+
+        # one velocity per star from each set, against the reference
+        stars = np.unique(transits["row"][inside])
+        names = ("gaia_valid", "albireo_valid", "gaia_all", "albireo_all")
+        estimate = {name: np.full(stars.size, np.nan) for name in names}
+        n_valid = np.zeros(stars.size, dtype=int)
+        for j, one in enumerate(stars):
+            rows = sel["order"][sel["first"][one] : sel["last"][one]]
+            sets = {
+                "gaia_valid": (transits["v_g"], rows[valid[rows] & published[rows]]),
+                "albireo_valid": (transits["v_a"], rows[valid[rows] & measured[rows]]),
+                "gaia_all": (transits["v_g"], rows[near[rows]]),
+                "albireo_all": (transits["v_a"], rows[measured[rows]]),
+            }
+            n_valid[j] = sets["gaia_valid"][1].size
+            for name, (values, chosen_rows) in sets.items():
+                if chosen_rows.size >= 3:
+                    estimate[name][j] = np.median(values[chosen_rows])
+        estimate["gaia_source"] = source_velocity[stars]
+        estimate["albireo_stack"] = stack[stars]
+        same = np.all([np.isfinite(values) for values in estimate.values()], axis=0)
+        star_cell = {
+            "n": int(stars.size),
+            "n_same": int(same.sum()),
+            "valid_median": float(np.median(n_valid)),
+            "with_valid": float(np.mean(n_valid >= 3)),
+        }
+        for name, values in estimate.items():
+            d = values - sources["ref_rv"][stars]
+            have = np.isfinite(d)
+            star_cell[name] = {
+                "n": int(have.sum()),
+                "width": width(d[have] - np.median(d[have])),
+                "width_error": width_error(d[have], rng),
+                "same": width(d[same] - np.median(d[same])),
+                "same_error": width_error(d[same], rng),
+            }
+        cell["stars"] = star_cell
+        bins.append(cell)
+    return {"window": FLAG_WINDOW_KMS, "bins": bins}
+
+
+def load_curves(folder: str = "results") -> dict | None:
+    """The chi-square curves written by ``gaia_dr4_rv_quality.py curves``, if present."""
+    path = WORK / folder / "curves.npz"
+    if not path.is_file():
+        return None
+    with np.load(path) as stored:
+        return {name: stored[name] for name in stored.files}
+
+
+def _curve_values(curves, start, step, x):
+    """Cubic interpolation of each row of ``curves`` at its own column of ``x``."""
+    n, samples = curves.shape
+    u = (x - start) / step
+    j = np.clip(np.floor(u).astype(int), 1, samples - 3)
+    t = u - j
+    rows = np.arange(n)
+    p0, p1, p2, p3 = curves[rows, j - 1], curves[rows, j], curves[rows, j + 1], curves[rows, j + 2]
+    return p1 + 0.5 * t * (
+        p2 - p0 + t * (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3 + t * (3.0 * (p1 - p2) + p3 - p0))
+    )
+
+
+def _orbit_statistics(objective, centre: float) -> tuple[float, np.ndarray]:
+    """Fitted amplitude and detection statistics of one objective ``f(gamma, amplitude)``.
+
+    The objective is minus twice a log-likelihood of the data of a star of constant
+    velocity, for a model ``gamma + amplitude * s`` with ``s`` a sinusoid of unit amplitude.
+    Adding an orbit of amplitude ``K`` to the data moves the objective by ``K`` along the
+    amplitude, so the fitted amplitude is the error of ``K``, and the statistic that
+    compares the orbit with a constant velocity is the objective at ``-K`` less its minimum.
+    The statistics are returned for an amplitude of zero and for ``ORBIT_AMPLITUDES_KMS``.
+    """
+    from scipy.optimize import minimize, minimize_scalar
+
+    gamma = centre + np.arange(-24.0, 24.1, 2.0)
+    amplitude = np.arange(-100.0, 100.1, 2.5)
+    surface = objective(gamma[:, None], amplitude[None, :])
+    i, j = np.unravel_index(int(np.argmin(surface)), surface.shape)
+    # the first simplex spans one cell of the grid: the default one is a fraction of the
+    # start, which never opens the amplitude from a start at exactly zero
+    corner = np.array([gamma[i], amplitude[j]])
+    best = minimize(
+        lambda p: float(objective(p[0], p[1])),
+        corner,
+        method="Nelder-Mead",
+        options={
+            "xatol": 0.01,
+            "fatol": 1e-5,
+            "maxiter": 400,
+            "initial_simplex": corner + np.array([[0.0, 0.0], [2.0, 0.0], [0.0, 2.5]]),
+        },
+    )
+    lowest = min(float(best.fun), float(surface[i, j]))
+    wide = centre + np.arange(-30.0, 30.1, 1.0)
+    statistics = []
+    for injected in (0.0, *ORBIT_AMPLITUDES_KMS):
+        profile = objective(wide, -injected)
+        k = int(np.argmin(profile))
+        local = minimize_scalar(
+            lambda g, a=-injected: float(objective(g, a)),
+            bounds=(wide[max(k - 1, 0)], wide[min(k + 1, wide.size - 1)]),
+            method="bounded",
+        )
+        statistics.append(min(float(local.fun), float(profile[k])) - lowest)
+    return float(best.x[1]), np.maximum(np.asarray(statistics), 0.0)
+
+
+def tier2_orbits(transits: dict, sources: dict, curves: dict, flagged: dict) -> dict:
+    """The amplitude of an orbit at a known ephemeris, from four uses of the same transits.
+
+    For every faint reference star of constant velocity a circular orbit of known period
+    and phase is fitted (systemic velocity and semi-amplitude free) to: the published
+    velocities of the valid transits; every published velocity within the window about the
+    source velocity; the albireo velocity of every transit; and the spectra themselves,
+    through the sum of the chi-square curves of the transits at the velocities of the
+    orbit. The three sets of velocities are fitted with the components measured by
+    :func:`tier2_flagged`, separately for valid and flagged transits. The star is constant,
+    so the fitted amplitude is the error of an amplitude, and the detection statistic of an
+    injected orbit follows from the same objective (:func:`_orbit_statistics`).
+    """
+    sel = _faint_reference(transits, sources)
+    measured, published, near, valid = (
+        sel["measured"],
+        sel["published"],
+        sel["near"],
+        transits["valid"],
+    )
+    sigma_a, sigma_g = transits["t_sigma_ivar"], transits["g_radial_velocity_error"]
+    background = 1.0 / (2.0 * FLAG_WINDOW_KMS)
+    curve_order = np.argsort(curves["source_id"], kind="stable")
+    curve_ids = curves["source_id"][curve_order]
+    rng = np.random.default_rng(31)  # resampling of the stars only
+    out = {
+        "periods": list(ORBIT_PERIODS_D),
+        "draws": ORBIT_DRAWS,
+        "amplitudes": list(ORBIT_AMPLITUDES_KMS),
+        "false_alarm": ORBIT_FALSE_ALARM,
+        "min_transits": ORBIT_MIN_TRANSITS,
+        "bins": [],
+    }
+    for cell in flagged["bins"]:
+        low, high = cell["g_low"], cell["g_high"]
+        inside = sel["star"] & (transits["grvs"] >= low) & (transits["grvs"] < high)
+        stars = np.unique(transits["row"][inside])
+
+        def parameters(valid_cell, flagged_cell, is_valid, cell=cell):
+            return tuple(
+                np.where(is_valid, cell[valid_cell][key], cell[flagged_cell][key])
+                for key in ("core", "scale", "wide", "wide_scale")
+            )
+
+        amplitude = {name: [] for name in ORBIT_METHODS}
+        statistic = {name: [] for name in ORBIT_METHODS}
+        n_used = {name: [] for name in ORBIT_METHODS}
+        fitted_star = {name: [] for name in ORBIT_METHODS}
+        for one in stars:
+            rows = sel["order"][sel["first"][one] : sel["last"][one]]
+            a = np.searchsorted(curve_ids, sources["source_id"][one], side="left")
+            b = np.searchsorted(curve_ids, sources["source_id"][one], side="right")
+            own = curve_order[a:b]
+            _, in_rows, in_curves = np.intersect1d(
+                transits["transit_id"][rows], curves["transit_id"][own], return_indices=True
+            )
+            sets = {
+                "gaia_valid": rows[valid[rows] & published[rows]],
+                "gaia_all": rows[near[rows]],
+                "albireo_epochs": rows[measured[rows]],
+            }
+            # the ephemerides of a star depend on the star alone
+            draw = np.random.default_rng((29, int(sources["source_id"][one])))
+            periods = np.exp(draw.uniform(*np.log(ORBIT_PERIODS_D), ORBIT_DRAWS))
+            phases = draw.uniform(0.0, 2.0 * np.pi, ORBIT_DRAWS)
+            for name in ORBIT_METHODS:
+                if name == "joint":
+                    use = rows[in_rows]
+                    if use.size < ORBIT_MIN_TRANSITS:
+                        continue
+                    table = curves["curve"][own[in_curves]].astype(np.float64)
+                    start = float(curves["velocity"][own[0]])
+                    step = float(curves["step"][own[0]])
+                    grid = start + step * np.arange(table.shape[1])
+                    total = table.sum(axis=0)
+                    centre = float(grid[int(np.argmin(total))])
+                else:
+                    use = sets[name]
+                    if use.size < ORBIT_MIN_TRANSITS:
+                        continue
+                    if name == "albireo_epochs":
+                        velocity, sigma = transits["v_log"][use], sigma_a[use]
+                        params = parameters("albireo_valid", "albireo_flagged", valid[use])
+                    else:
+                        velocity, sigma = transits["v_g"][use], sigma_g[use]
+                        params = parameters("gaia_valid", "gaia_flagged", valid[use])
+                    core, scale, wide, wide_scale = params
+                    widths = (scale * sigma, wide_scale * sigma)
+                    norms = (
+                        core / (np.sqrt(2.0 * np.pi) * widths[0]),
+                        wide / (np.sqrt(2.0 * np.pi) * widths[1]),
+                    )
+                    rest = (1.0 - core - wide) * background
+                    centre = float(np.median(velocity))
+                phase_time = transits["obs_time_rv"][use]
+                fitted, tests = [], []
+                for period, phase in zip(periods, phases, strict=True):
+                    s = np.sin(2.0 * np.pi * phase_time / period + phase)
+                    if name == "joint":
+
+                        def objective(gamma, k, s=s, table=table, start=start, step=step):
+                            x = np.asarray(gamma)[..., None] + np.asarray(k)[..., None] * s
+                            return _curve_values(table, start, step, x).sum(axis=-1)
+
+                    else:
+
+                        def objective(
+                            gamma,
+                            k,
+                            s=s,
+                            velocity=velocity,
+                            widths=widths,
+                            norms=norms,
+                            rest=rest,
+                        ):
+                            r = (
+                                velocity
+                                - np.asarray(gamma)[..., None]
+                                - np.asarray(k)[..., None] * s
+                            )
+                            density = rest + norms[0] * np.exp(-0.5 * (r / widths[0]) ** 2)
+                            density = density + norms[1] * np.exp(-0.5 * (r / widths[1]) ** 2)
+                            return -2.0 * np.sum(np.log(density), axis=-1)
+
+                    value, tests_one = _orbit_statistics(objective, centre)
+                    fitted.append(value)
+                    tests.append(tests_one)
+                amplitude[name].append(fitted)
+                statistic[name].append(tests)
+                n_used[name].append(use.size)
+                fitted_star[name].append(one)
+        row = {"g_low": low, "g_high": high, "n_stars": int(stars.size), "methods": {}}
+        for name in ORBIT_METHODS:
+            fitted = np.asarray(amplitude[name])
+            tests = np.asarray(statistic[name])
+            if fitted.shape[0] < 30:
+                row["methods"][name] = {"n_fit": int(fitted.shape[0])}
+                continue
+            spread = width(fitted.ravel())
+            resampled = [
+                width(fitted[rng.integers(0, fitted.shape[0], fitted.shape[0])].ravel())
+                for _ in range(200)
+            ]
+            threshold = float(np.quantile(tests[:, :, 0], 1.0 - ORBIT_FALSE_ALARM))
+            detected = (tests[:, :, 1:] > threshold).sum(axis=(0, 1)) / (stars.size * ORBIT_DRAWS)
+            fitted_only = (tests[:, :, 1:] > threshold).mean(axis=(0, 1))
+            half = float("nan")
+            above = np.flatnonzero(detected >= 0.5)
+            if above.size and above[0] > 0:
+                k = above[0]
+                x0, x1 = ORBIT_AMPLITUDES_KMS[k - 1], ORBIT_AMPLITUDES_KMS[k]
+                half = float(
+                    x0 + (0.5 - detected[k - 1]) * (x1 - x0) / (detected[k] - detected[k - 1])
+                )
+            elif above.size:
+                half = float(ORBIT_AMPLITUDES_KMS[0])
+            # the same stars for every fit: those the valid published velocities allow
+            shared = np.isin(fitted_star[name], fitted_star["gaia_valid"])
+            row["methods"][name] = {
+                "n_fit": int(fitted.shape[0]),
+                "share_fit": float(fitted.shape[0] / stars.size),
+                "n_shared": int(shared.sum()),
+                "k_error_shared": width(fitted[shared].ravel()) if shared.sum() >= 30 else None,
+                "transits": float(np.median(n_used[name])),
+                "k_error": spread,
+                "k_error_error": float(np.std(resampled)),
+                "k_bias": float(np.median(fitted)),
+                "k_tail": float(np.mean(np.abs(fitted - np.median(fitted)) > 3.0 * spread)),
+                "threshold": threshold,
+                "efficiency": [float(v) for v in detected],
+                "efficiency_fitted": [float(v) for v in fitted_only],
+                "k_half": half,
+            }
+        out["bins"].append(row)
+    return out
+
+
 def command_analyse(args) -> None:
     import json
 
@@ -1768,7 +2302,13 @@ def command_analyse(args) -> None:
             "map": tier2_map(stars),
             "hot": tier2_hot(stars),
             "faint": tier2_faint(stars),
+            "flagged": tier2_flagged(transits, stars),
         }
+        curves = load_curves(args.results)
+        if curves is not None:
+            numbers["tier2"]["orbits"] = tier2_orbits(
+                transits, stars, curves, numbers["tier2"]["flagged"]
+            )
         keep = {name: values for name, values in stars.items() if values.dtype.kind in "fiub"}
         keep.update({name: stars[name] for name in ("class", "ref_set", "cluster", "status")})
         np.savez(folder / "tier2_sources.npz", **keep)

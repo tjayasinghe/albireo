@@ -94,3 +94,62 @@ listed twenty defects of interpretation. The report was revised as follows.
   of the 2 km/s template grid (18 per cent below a signal-to-noise ratio of 3), because the
   objective is an exact quadratic between integer shifts with a kink at each. Such a transit
   is displaced by less than 1 km/s against a median error of 7.6 km/s.
+
+## Follow-up of 2026-12-10: flagged transits and orbits at the faint end
+
+Two tests were added after the first version was published, both on the APOGEE stars of
+constant velocity of the sample fainter than G_RVS = 12 with a cool template (2,243 of them
+between 12.5 and 14). They answer whether a second measurement of the DR4 epoch spectra adds
+to the published epoch velocities where most transits are flagged invalid.
+
+- Flagged transits. The pipeline flags 64 per cent of the transits at G_RVS 13 to 13.5 and
+  95 per cent at 13.5 to 14. The residuals against APOGEE, published or measured here, are a
+  core, a wider Gaussian (about three formal errors) and a uniform background over the 200
+  km/s window; the background holds 12 and 17 per cent of the published flagged velocities
+  within the window and 15 and 25 per cent of those of this study. The published flagged
+  velocities within the window hold 0.57 and 4.4 times the information of the valid ones in
+  the two bins, the velocities of this study on the same transits 0.48 and 4.2, and on every
+  flagged transit 0.59 and 5.4; the excess of the last comes from the search window about
+  the velocity of the mean spectrum. Without the wider Gaussian the first pair is 0.54 and
+  4.0.
+- Velocity of a star. For the stars with three valid transits the published source velocity
+  scatters about APOGEE by 1.81 and 2.29 km/s and the velocity of this study on the mean
+  spectrum by 1.84 and 2.25; medians of epoch velocities give 3.30 (valid published), 2.45
+  (all published within the window) and 2.64 (this study) at 13 to 13.5.
+- Orbits. `gaia_dr4_rv_quality.py curves` stores the chi-square of every transit on a grid
+  of velocities (the functions that evaluate it are internal to `albireo.todcor`). A
+  circular orbit at a known ephemeris fitted to the sum of those curves gives the
+  semi-amplitude with an error of 2.7 km/s at G_RVS 13 to 13.5 and 4.3 at 13.5 to 14 for all
+  stars, against 3.4 and 5.8 from the epoch velocities of this study and 3.3 and 6.8 from
+  all published epoch velocities. For the stars with five valid transits (88 and 17 per cent
+  of the stars) the valid published velocities give 4.5 and 8.5, where the fit to the
+  spectra gives 2.5 and 3.2. The stars are constant: the fitted amplitude is the error, and
+  the detection statistic of an injected orbit is the objective displaced by its amplitude.
+- Decision recorded for the question of a catalogue of albireo velocities for every DR4
+  epoch spectrum: not built. For single stars the second measurement reproduces the
+  published velocities with 1.02 to 1.08 times their scatter, and on flagged transits it
+  holds what the published table already holds. The measured gain is for orbits fainter than
+  G_RVS = 13 fitted to the spectra themselves.
+
+An Opus agent reviewed the two sections and their code. Its findings and what was done:
+
+- The first model of the residuals, a core on a uniform background, was wrong: the wings
+  fall by a factor of three to five between 60 and 180 km/s. A wider Gaussian was added; the
+  relative information moved by a tenth at most, and the shares of the core and the
+  statements built on them were withdrawn.
+- Transits with a spectrum and no row in the published epoch table were counted as flagged,
+  and by the outlier bit, because the fill value has every bit set. They are now left out.
+- The Nelder-Mead refinement of an orbit fit started from an amplitude of exactly zero in a
+  few per cent of the fits and never left it, because the default first simplex is a
+  fraction of the start. The first simplex now spans one cell of the coarse grid.
+- The selection by the detection statistic of this study was compared with the flag on
+  different velocities; both are now scored on the velocities of this study.
+- A star-level check of the information (one variance ratio that matched its prediction) was
+  selected from four that do not all match, and was removed.
+- The injection identity is exact for fixed transits, flags and curves. The text now states
+  that the flags, the template and the window centres are those of constant stars, and that
+  the fits to published velocities are favoured if the outlier flag responds to an orbit.
+
+Not done: a period search, eccentric orbits, double-lined stars, a test on known binaries, a
+model of the components transit by transit for the fits to velocities, and a test of whether
+the outlier flag responds to the spread of the velocities of a source.

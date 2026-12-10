@@ -1203,6 +1203,194 @@ def figure_faint(numbers: dict, theme: dict):
     return fig
 
 
+def figure_flagged(numbers: dict, theme: dict):
+    """Transits flagged invalid: their residuals, their information and the star velocities."""
+    import matplotlib.pyplot as plt
+
+    fig, axes = plt.subplots(1, 3, figsize=(11.8, 4.2))
+    left, middle, right = axes
+    bins = numbers["tier2"]["flagged"]["bins"]
+    g = np.array([0.5 * (b["g_low"] + b["g_high"]) for b in bins])
+
+    chosen = next(b for b in bins if b["g_low"] == 13.0)
+    histogram = chosen["histogram"]
+    edges = np.asarray(histogram["edges"])
+    centres = 0.5 * (edges[1:] + edges[:-1])
+    series = (
+        ("gaia_valid", "Gaia DR4, valid transits", theme["blue"]),
+        ("gaia_flagged", "Gaia DR4, flagged transits", theme["orange"]),
+        ("albireo_flagged", "albireo, flagged transits", theme["aqua"]),
+    )
+    for name, label, colour in series:
+        density = np.asarray(histogram[name]) / (histogram[f"n_{name}"] * np.diff(edges))
+        left.step(centres, np.clip(density, 1e-5, None), where="mid", color=colour, label=label)
+    left.set_yscale("log")
+    left.set_ylim(1.5e-4, 0.8)
+    left.set_xlim(-200, 200)
+    left.set_xlabel("Transit velocity − APOGEE (km/s)")
+    left.set_ylabel("Share of the transits per km/s")
+    titled(
+        left,
+        "Flagged transits peak at the reference velocity",
+        f"G_RVS {chosen['g_low']:g} to {chosen['g_high']:g}, share of all transits of each set",
+        theme,
+    )
+    left.legend(loc="upper right")
+
+    middle.axhline(1.0, color=theme["neutral"], linewidth=1.0)
+    middle.plot(
+        g,
+        [b["gaia_flagged"]["relative"] for b in bins],
+        label="Gaia DR4, flagged, within 200 km/s",
+        **marker(theme, theme["orange"]),
+    )
+    middle.plot(
+        g,
+        [b["albireo_flagged_same"]["relative"] for b in bins],
+        label="albireo, the same transits",
+        **marker(theme, theme["aqua"]),
+    )
+    middle.plot(
+        g,
+        [b["albireo_flagged"]["relative"] for b in bins],
+        label="albireo, every flagged transit",
+        linestyle="--",
+        **marker(
+            theme, theme["aqua"], markerfacecolor=theme["surface"], markeredgecolor=theme["aqua"]
+        ),
+    )
+    middle.set_yscale("log")
+    log_ticks(middle, [0.003, 0.01, 0.03, 0.1, 0.3, 1, 3, 10])
+    middle.set_xticks(g)
+    middle.set_xticklabels([f"{b['g_low']:g}–{b['g_high']:g}" for b in bins])
+    middle.set_xlabel("G_RVS (mag)")
+    middle.set_ylabel("Information, valid transits = 1")
+    titled(
+        middle,
+        "Past 13.5 mag the flagged transits hold the most",
+        "Information on a constant velocity in the flagged transits",
+        theme,
+    )
+    middle.legend(loc="lower right")
+
+    estimates = (
+        ("gaia_valid", "Median of the valid Gaia DR4 epochs", theme["blue"], "-", "o"),
+        ("gaia_all", "Median of all Gaia DR4 epochs in the window", theme["orange"], "-", "o"),
+        ("albireo_all", "Median of all albireo epochs", theme["aqua"], "-", "o"),
+        ("gaia_source", "Gaia DR4 source velocity", theme["blue"], "--", "s"),
+        ("albireo_stack", "albireo on the mean spectrum", theme["aqua"], "--", "s"),
+    )
+    for name, label, colour, line, shape in estimates:
+        right.errorbar(
+            g,
+            [b["stars"][name]["same"] for b in bins],
+            yerr=[b["stars"][name]["same_error"] for b in bins],
+            label=label,
+            linestyle=line,
+            elinewidth=1.0,
+            **{**marker(theme, colour), "marker": shape},
+        )
+    right.set_xticks(g)
+    right.set_xticklabels([f"{b['g_low']:g}–{b['g_high']:g}" for b in bins])
+    right.set_ylim(0, None)
+    right.set_xlabel("G_RVS (mag)")
+    right.set_ylabel("Scatter about APOGEE (km/s)")
+    titled(
+        right,
+        "Combined spectra give the most precise velocity",
+        "One velocity per star, stars with three valid transits",
+        theme,
+    )
+    right.legend(loc="upper left")
+    fig.tight_layout(w_pad=2.0)
+    return fig
+
+
+ORBIT_SERIES = (
+    ("gaia_valid", "Gaia DR4, valid epoch velocities", "blue"),
+    ("gaia_all", "Gaia DR4, all epoch velocities within 200 km/s", "orange"),
+    ("albireo_epochs", "albireo, epoch velocities", "aqua"),
+    ("joint", "albireo, orbit fitted to the spectra", "magenta"),
+)
+
+
+def figure_orbits(numbers: dict, theme: dict):
+    """An orbit at a known ephemeris from four uses of the same transits."""
+    import matplotlib.pyplot as plt
+
+    fig, axes = plt.subplots(1, 3, figsize=(11.8, 4.2))
+    left, middle, right = axes
+    orbits = numbers["tier2"]["orbits"]
+    bins = orbits["bins"]
+    g = np.array([0.5 * (b["g_low"] + b["g_high"]) for b in bins])
+    for name, label, colour in ORBIT_SERIES:
+        rows = [b["methods"][name] for b in bins]
+        have = np.array(["k_error" in row for row in rows])
+        left.errorbar(
+            g[have],
+            [row["k_error"] for row in rows if "k_error" in row],
+            yerr=[row["k_error_error"] for row in rows if "k_error" in row],
+            label=label,
+            elinewidth=1.0,
+            **marker(theme, theme[colour]),
+        )
+        # a fit that fewer than half of the stars allow is drawn open
+        few = [(x, row["k_error"]) for x, row in zip(g, rows, strict=True)
+               if "k_error" in row and row["share_fit"] < 0.5]  # fmt: skip
+        for x, y in few:
+            left.plot(
+                [x],
+                [y],
+                zorder=5,
+                **marker(
+                    theme,
+                    theme[colour],
+                    markerfacecolor=theme["surface"],
+                    markeredgecolor=theme[colour],
+                ),
+            )
+    left.set_yscale("log")
+    log_ticks(left, [1, 2, 3, 5, 10])
+    left.set_ylim(0.9, 13.0)
+    left.set_xticks(g)
+    left.set_xticklabels([f"{b['g_low']:g}–{b['g_high']:g}" for b in bins])
+    left.set_xlabel("G_RVS (mag)")
+    left.set_ylabel("Error of the semi-amplitude (km/s)")
+    titled(
+        left,
+        "Smallest error from the spectra past 13 mag",
+        "Stars with a fit; open: fewer than half of the stars",
+        theme,
+    )
+    left.legend(loc="upper left")
+
+    amplitudes = np.asarray(orbits["amplitudes"])
+    for ax, low in ((middle, 13.0), (right, 13.5)):
+        chosen = next(b for b in bins if b["g_low"] == low)
+        for name, _label, colour in ORBIT_SERIES:
+            row = chosen["methods"][name]
+            if "efficiency" in row:
+                ax.plot(
+                    amplitudes,
+                    100.0 * np.asarray(row["efficiency"]),
+                    **marker(theme, theme[colour]),
+                )
+        ax.set_xscale("log")
+        log_ticks(ax, [5, 10, 20, 40, 80], axis="x")
+        ax.set_ylim(0, 105)
+        ax.set_xlabel("Semi-amplitude of the orbit (km/s)")
+        ax.set_ylabel("Orbits detected (%)")
+        half = chosen["methods"]["joint"]["k_half"]
+        titled(
+            ax,
+            f"G_RVS {low:g} to {chosen['g_high']:g}: half found at {half:.0f} km/s",
+            f"All {chosen['n_stars']} stars, false alarms {100 * orbits['false_alarm']:g} percent",
+            theme,
+        )
+    fig.tight_layout(w_pad=2.0)
+    return fig
+
+
 FIGURE_FUNCTIONS = {
     "sample": figure_sample,
     "spectra": figure_spectra,
@@ -1216,6 +1404,8 @@ FIGURE_FUNCTIONS = {
     "map": figure_map,
     "field_of_view": figure_field_of_view,
     "faint": figure_faint,
+    "flagged": figure_flagged,
+    "orbits": figure_orbits,
 }
 
 

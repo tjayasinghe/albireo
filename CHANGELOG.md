@@ -48,8 +48,16 @@ This file records what changed. The reasons are recorded elsewhere:
   and −0.33 at 13. Between 7000 and 10,000 K the second measurement lies 1.0 to 3.5 km/s
   below the published velocities, increasing with rotation; standards and cluster members
   indicate that the larger part is probably a bias of the second measurement for rapid
-  rotators. The page sets sixteen statements of the DR4 papers against these measurements.
-  It, its twelve figures and its numbers are written by
+  rotators. Fainter than G_RVS = 13, where the pipeline flags 64 to 95 percent of the
+  transits invalid, the velocities published for the flagged transits hold 0.6 to 4 times
+  the information of the valid ones, and the second measurement holds no more on those
+  transits. A circular orbit at a known ephemeris fitted to the spectra themselves,
+  through the chi-square of each transit over velocity (`gaia_dr4_rv_quality.py curves`),
+  has an error of the semi-amplitude of 2.5 km/s at G_RVS 13 to 13.5, against 3.1 from
+  epoch velocities of the second measurement and 4.5 from the valid published ones, for
+  the same stars; both tests use stars of constant velocity. The page sets sixteen
+  statements of the DR4 papers against these measurements. It, its fourteen figures and
+  its numbers are written by
   `scripts/gaia_dr4_rv_quality_write.py` from the tables of
   `scripts/gaia_dr4_rv_quality_report.py`; the data are read by
   `scripts/gaia_dr4_rv_quality_bulk.py` (which needs `pyarrow`) and measured by

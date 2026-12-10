@@ -36,7 +36,8 @@ FIGURES = REPO / "docs" / "reports" / "gaia-dr4-rv-quality" / "figures"
 
 #: Order of the figures on the page; the file of figure ``k`` is ``figKK-<name>-<mode>.png``.
 FIGURE_ORDER = ("sample", "spectra", "precision", "calibration", "agreement", "signal_to_noise",
-                "map", "accuracy", "zero_point", "hot", "field_of_view", "faint")  # fmt: skip
+                "map", "accuracy", "zero_point", "hot", "field_of_view", "faint", "flagged",
+                "orbits")  # fmt: skip
 
 #: Counts printed in the DR4 papers (Blomme et al. 2026).
 DR4_VALID_EPOCH_RVS = 696_260_959
@@ -239,6 +240,43 @@ def content(numbers: dict) -> list[tuple]:
     paired = {(r["g_low"], r["g_high"]): r for r in fov2}
     shared = floor.get("shared", [{}])[0]
     class_spread = highest["d"] - lowest["d"]
+    flag_bins = t2.get("flagged", {}).get("bins", [])
+    flag_window = t2.get("flagged", {}).get("window", float("nan"))
+    faint_bins = [b for b in flag_bins if b["g_low"] >= 12.5]
+    orbit_bins = {b["g_low"]: b["methods"] for b in t2.get("orbits", {}).get("bins", [])}
+
+    def listed(items) -> str:
+        items = list(items)
+        return ", ".join(items[:-1]) + " and " + items[-1]
+
+    summary_faint = []
+    if faint_bins:
+        mid_b, last_b = faint_bins[-2], faint_bins[-1]
+        summary_faint.append(
+            f"**Flagged transits.** For APOGEE stars of constant velocity, "
+            f"{pct(mid_b['flagged_share'])} percent of the transits are flagged invalid at G_RVS 13 to 13.5 "
+            f"and {pct(last_b['flagged_share'])} percent at 13.5 to 14. Of the velocities published for "
+            f"flagged transits, {pct(1 - mid_b['outside_share'])} and {pct(1 - last_b['outside_share'])} "
+            f"percent lie within {flag_window:g} km/s of the source velocity, and those hold "
+            f"{num(mid_b['gaia_flagged']['relative'])} and {num(last_b['gaia_flagged']['relative'], 1)} "
+            f"times the information of the valid velocities ({num(mid_b['gaia_flagged']['relative_simple'])} "
+            f"and {num(last_b['gaia_flagged']['relative_simple'], 1)} under a simpler model of the "
+            f"residuals). The velocities of this study on the same transits hold "
+            f"{num(mid_b['albireo_flagged_same']['relative'])} and "
+            f"{num(last_b['albireo_flagged_same']['relative'], 1)}. Neither improves on the published "
+            f"source velocity as the velocity of a star."
+        )
+    if orbit_bins and faint_bins:
+        o = orbit_bins[13.0]
+        summary_faint.append(
+            f"**Orbits at the faint end.** An orbit fitted to the spectra themselves, through the "
+            f"chi-square of each transit over velocity, gives the semi-amplitude at a known ephemeris with "
+            f"an error of {num(o['joint']['k_error_shared'], 1)} km/s at G_RVS 13 to 13.5, against "
+            f"{num(o['albireo_epochs']['k_error_shared'], 1)} from the epoch velocities of this study, "
+            f"{num(o['gaia_all']['k_error_shared'], 1)} from all published epoch velocities and "
+            f"{num(o['gaia_valid']['k_error_shared'], 1)} from the valid ones, for the same stars. The "
+            f"test was made on stars of constant velocity and with their validity flags."
+        )
 
     def figure(name: str, caption: str) -> None:
         add(("figure", name, caption))
@@ -334,6 +372,7 @@ def content(numbers: dict) -> list[tuple]:
                 f"at 13.5 to 14. Among valid velocities, pairs of transits that disagree by more than five "
                 f"published errors are {pct(outliers[10.0], 1)} percent at G_RVS = 10, {pct(outliers[12.0], 1)} at "
                 f"12, {pct(outliers[13.0], 1)} at 13 and {pct(outliers[13.5], 1)} at 13.5.",
+                *summary_faint,
             ],
         )
     )
@@ -976,7 +1015,8 @@ def content(numbers: dict) -> list[tuple]:
             f"transits are valid, {pct(last.get('valid_beyond_3', float('nan')), 0)} percent of the valid "
             f"velocities are that far from the median. Stars of variable velocity are in both groups. "
             f"A fit of this study finds a minimum inside its "
-            f"window for nearly every transit, which is not evidence of a correct velocity.",
+            f"window for nearly every transit, which is not evidence of a correct velocity; the next "
+            f"section tests those velocities against reference stars.",
         )
     )
     add(
@@ -1028,6 +1068,372 @@ def content(numbers: dict) -> list[tuple]:
         "functions, the source velocity minus the median of the star's epoch velocities, and each of "
         "the two minus APOGEE.",
     )
+
+    # ------------------------------------------------------------------ flagged transits
+    if faint_bins:
+        add(("h2", "Flagged transits against reference velocities", "flagged-transits"))
+
+        def relative(name: str, key: str = "relative") -> str:
+            values = [b[name][key] for b in faint_bins]
+            return listed(num(v, 2 if v < 1 else 1) for v in values)
+
+        def shares(name: str, key: str, digits: int = 0) -> str:
+            return listed(pct(b[name][key], digits) for b in faint_bins)
+
+        def scales(name: str, key: str) -> str:
+            return listed(num(b[name][key], 1 if key == "wide_scale" else 2) for b in faint_bins)
+
+        n_reference = sum(b["stars"]["n"] for b in flag_bins)
+        outlier = [b["outlier_share"] for b in faint_bins]
+        missing = [b["no_velocity_share"] for b in faint_bins]
+        unmatched = [b["unmatched_share"] for b in flag_bins]
+        agree = [b["agree_10"] for b in faint_bins]
+        giants = [b["giant_share"] for b in flag_bins]
+        improved = {
+            kind: [
+                b[f"{name}_{kind}"]["improvement"]
+                for b in faint_bins
+                for name in ("gaia", "albireo")
+            ]
+            for kind in ("flagged", "valid")
+        }
+        wide_valid = [b["gaia_valid"]["wide"] for b in faint_bins]
+        background_valid = [b["gaia_valid"]["background"] for b in faint_bins]
+        deficit = [1.0 - b["albireo_flagged_same"]["relative"] / b["gaia_flagged"]["relative"]
+                   for b in faint_bins]  # fmt: skip
+        add(
+            (
+                "p",
+                f"The validity flag removes most transits fainter than G_RVS = 13, and the previous section "
+                f"could not say what the removed transits contain. For a star of constant velocity with a "
+                f"ground-based reference, the velocity of a transit minus the reference is the error of that "
+                f"transit, however it was measured. The test uses the {count(n_reference)} APOGEE stars of "
+                f"the second test with G_RVS 12 to 14 and a template between 3700 and 6750 K, in four bins "
+                f"of half a magnitude; {pct(min(giants))} to {pct(max(giants))} percent of them are giants. "
+                f"Few transits are flagged in the brightest bin, which serves as a control, and the values "
+                f"in the text are for the three fainter bins in order unless stated. The pipeline flags "
+                f"{listed(pct(b['flagged_share']) for b in faint_bins)} percent of the transits of these "
+                f"stars, against {listed(pct(b['flagged_share_sample']) for b in faint_bins)} percent for "
+                f"all cool stars of the sample, and the median signal-to-noise ratio per sample of their "
+                f"transits is {listed(num(b['snr']) for b in faint_bins)}, against "
+                f"{listed(num(b['snr_sample']) for b in faint_bins)}. Of the flags, {pct(min(outlier))} to "
+                f"{pct(max(outlier))} percent are raised by the outlier probability of the transit, and "
+                f"{pct(min(missing))} to {pct(max(missing))} percent of the flagged transits have no "
+                f"published velocity. Transits with a spectrum and no row in the published table, "
+                f"{pct(min(unmatched), 1)} to {pct(max(unmatched), 1)} percent, are left out.",
+            )
+        )
+        add(
+            (
+                "p",
+                f"**Content of the flagged transits.** The residuals of the flagged transits peak at the "
+                f"reference velocity, with wings that fall with distance from it out to the edge of the "
+                f"window (Fig. 13, left). They were fitted with three components: a Gaussian core and a "
+                f"wider Gaussian, each of a width proportional to the error of the transit, and a background "
+                f"uniform over ±{flag_window:g} km/s, the search window of one transit in this study. The "
+                f"wider Gaussian is required: without it twice the log-likelihood is lower by "
+                f"{count(round(min(improved['flagged'])))} to {count(round(max(improved['flagged'])))} for "
+                f"the flagged sets and by {count(round(min(improved['valid'])))} to "
+                f"{count(round(max(improved['valid'])))} for the valid ones. For the velocities of this "
+                f"study on the flagged transits the core holds {shares('albireo_flagged', 'core')} percent "
+                f"at {scales('albireo_flagged', 'scale')} times the formal error, the wider component "
+                f"{shares('albireo_flagged', 'wide')} percent at {scales('albireo_flagged', 'wide_scale')} "
+                f"times the error, and the background {shares('albireo_flagged', 'background')} percent. "
+                f"The published velocities of the flagged transits have the same structure: "
+                f"{listed(pct(b['outside_share']) for b in faint_bins)} percent lie more than "
+                f"{flag_window:g} km/s from the published source velocity, and the others divide into "
+                f"{shares('gaia_flagged', 'core')} percent in the core, {shares('gaia_flagged', 'wide')} "
+                f"percent in the wider component and {shares('gaia_flagged', 'background')} percent in the "
+                f"background. The valid published velocities have the first two components as well, with "
+                f"{pct(min(wide_valid))} to {pct(max(wide_valid))} percent in the wider one, and a "
+                f"background of {pct(min(background_valid), 1)} to {pct(max(background_valid), 1)} percent. "
+                f"Where both velocities of a flagged transit exist they agree within 10 km/s for "
+                f"{pct(min(agree))} to {pct(max(agree))} percent of the transits. The fit does not separate "
+                f"the core from the wider component sharply, and their shares are a description of the "
+                f"distribution, not a count of measurements.",
+            )
+        )
+        add(
+            (
+                "p",
+                f"**Information.** A velocity that may be a measurement or a spurious minimum carries less "
+                f"information than the measurement alone, because the two cannot be told apart with "
+                f"certainty. The Fisher information on a constant velocity was computed for every transit "
+                f"from the fitted components and summed over the transits of a bin. In units of the valid "
+                f"published velocities of the bin, the flagged published velocities within the window hold "
+                f"{relative('gaia_flagged')}, the velocities of this study on the same transits "
+                f"{relative('albireo_flagged_same')}, and the velocities of this study on every flagged "
+                f"transit {relative('albireo_flagged')} (table and Fig. 13, middle). A model without the "
+                f"wider component gives {relative('gaia_flagged', 'relative_simple')} for the first, "
+                f"{relative('albireo_flagged_same', 'relative_simple')} for the second and "
+                f"{relative('albireo_flagged', 'relative_simple')} for the third. On the transits that "
+                f"both measured, the velocities of this study hold {pct(min(deficit))} to "
+                f"{pct(max(deficit))} percent less than the published ones. The third set is larger "
+                f"because the search of this study is confined to {flag_window:g} km/s about the velocity "
+                f"of the star's mean spectrum, which yields a velocity for the transits that have no "
+                f"published velocity or one outside the window. That gain comes from the prior, not from a "
+                f"more precise measurement.",
+            )
+        )
+        rows = [
+            [
+                f"{b['g_low']:g}–{b['g_high']:g}",
+                count(b["stars"]["n"]),
+                pct(b["flagged_share"]),
+                num(b["gaia_valid"]["equivalent_error"], 1),
+                num(b["gaia_flagged"]["equivalent_error"], 1),
+                *(
+                    num(b[name]["relative"], 2 if b["gaia_flagged"]["relative"] < 1 else 1)
+                    for name in ("gaia_flagged", "albireo_flagged_same", "albireo_flagged")
+                ),
+            ]
+            for b in flag_bins
+        ]
+        add(
+            (
+                "table",
+                [
+                    "G_RVS",
+                    "stars",
+                    "flagged (%)",
+                    "error, valid (km/s)",
+                    "error, flagged (km/s)",
+                    "DR4, flagged",
+                    "albireo, same transits",
+                    "albireo, all flagged",
+                ],
+                rows,
+                "APOGEE stars of constant velocity. The error is the Gaussian error that carries the "
+                "information of one published velocity, the inverse square root of that information. The "
+                "last three columns give the information of the flagged transits in units of that of the "
+                "valid published velocities of the bin, under the model of three components.",
+            )
+        )
+        mid, last = faint_bins[-2]["stars"], faint_bins[-1]["stars"]
+        combined = [b["stars"][f"{a}_all"][key] / b["stars"][c][key]
+                    for b in faint_bins[-2:] for key in ("same", "width")
+                    for a, c in (("albireo", "albireo_stack"), ("gaia", "gaia_source"))]  # fmt: skip
+        added = [b["albireo_flagged"][key] / b["gaia_flagged"][key] - 1.0
+                 for key in ("relative", "relative_simple") for b in faint_bins[-2:]]  # fmt: skip
+        add(
+            (
+                "p",
+                f"**One velocity per star.** At G_RVS 13 to 13.5, for the {count(mid['n_same'])} stars with "
+                f"at least three velocities of every kind, the median of the valid published epoch "
+                f"velocities scatters about APOGEE by {num(mid['gaia_valid']['same'])} km/s, the median of "
+                f"all published epoch velocities within the window by {num(mid['gaia_all']['same'])} and "
+                f"the median of all epoch velocities of this study by {num(mid['albireo_all']['same'])}. At "
+                f"13.5 to 14 only {pct(last['with_valid'])} percent of the stars have three valid transits; "
+                f"for those {count(last['n_same'])} stars the three values are "
+                f"{num(last['gaia_valid']['same'], 1)}, {num(last['gaia_all']['same'], 1)} and "
+                f"{num(last['albireo_all']['same'], 1)} km/s. For the same stars the published source "
+                f"velocity, from the combined correlation functions of all transits, scatters by "
+                f"{num(mid['gaia_source']['same'])} and {num(last['gaia_source']['same'])} km/s in the two "
+                f"bins, and the velocity of this study on the mean spectrum by "
+                f"{num(mid['albireo_stack']['same'])} and {num(last['albireo_stack']['same'])} (Fig. 13, "
+                f"right). For all stars of the two bins the source velocity scatters by "
+                f"{num(mid['gaia_source']['width'])} and {num(last['gaia_source']['width'])} km/s, the "
+                f"velocity on the mean spectrum by {num(mid['albireo_stack']['width'])} and "
+                f"{num(last['albireo_stack']['width'])}, the median of all published epoch velocities "
+                f"within the window by {num(mid['gaia_all']['width'])} and "
+                f"{num(last['gaia_all']['width'])}, and the median of all epoch velocities of this study by "
+                f"{num(mid['albireo_all']['width'])} and {num(last['albireo_all']['width'])}. A velocity "
+                f"measured once on the combined data is more precise than the median of the velocities of "
+                f"single transits by a factor of {num(min(combined), 1)} to {num(max(combined), 1)}: at a "
+                f"signal-to-noise ratio near one per sample the lowest minimum of a single transit is not "
+                f"always at the velocity of the star.",
+            )
+        )
+        add(
+            (
+                "p",
+                f"**Selection by this study.** If the transits are ranked by the detection statistic of the "
+                f"fit of this study and as many are kept as the flag keeps, the velocities of this study on "
+                f"the kept transits are {listed(num(b['cut_width'], 1) for b in faint_bins)} km/s wide, "
+                f"with {listed(pct(b['cut_beyond_30'], 1) for b in faint_bins)} percent beyond 30 km/s. On "
+                f"the transits the flag keeps they are "
+                f"{listed(num(b['albireo_valid']['width'], 1) for b in faint_bins)} km/s wide, with "
+                f"{listed(pct(b['albireo_valid']['beyond_30'], 1) for b in faint_bins)} percent beyond 30 "
+                f"km/s. The two selections are equivalent at G_RVS 12.5 to 13. Fainter, the flag of the "
+                f"pipeline removes more of the distant values, and at 13.5 to 14 it gives the narrower "
+                f"distribution.",
+            )
+        )
+        add(
+            (
+                "p",
+                f"**Reading.** On the flagged transits with a published velocity inside the window, the "
+                f"second measurement holds no more information than the published velocity. The velocities "
+                f"it supplies for the other flagged transits raise the information of the flagged transits, "
+                f"over that of the published flagged velocities, by {pct(added[0])} and {pct(added[1])} "
+                f"percent at G_RVS 13 to 13.5 and 13.5 to 14 ({pct(added[2])} and {pct(added[3])} percent "
+                f"without the wider component). The published epoch table holds most of the information "
+                f"that a selection by the flag leaves out. It is recovered by keeping the flagged "
+                f"velocities within a window about the source velocity and fitting them with a model that "
+                f"allows for wide and spurious values. For the mean velocity of a star neither set of epoch "
+                f"velocities improves on the published source velocity.",
+            )
+        )
+        figure(
+            "flagged",
+            "Transits flagged invalid, for APOGEE stars of constant velocity. Left: velocity of a transit "
+            "minus the APOGEE velocity at G_RVS 13 to 13.5, for the valid and the flagged published "
+            "velocities and for the velocities of this study on the flagged transits. Middle: information "
+            "of the flagged transits in units of that of the valid published velocities, under the model "
+            "of three components. Right: scatter about APOGEE of one velocity per star, from epoch "
+            "velocities and from combined data, for the stars with at least three valid transits.",
+        )
+
+    # ------------------------------------------------------------------ orbits
+    if orbit_bins and faint_bins:
+        orbits = t2["orbits"]
+        names = ("gaia_valid", "gaia_all", "albireo_epochs", "joint")
+        mid, last, first = orbit_bins[13.0], orbit_bins[13.5], orbit_bins[12.0]
+
+        def gain(methods: dict, key: str) -> float:
+            return (
+                min(methods[name][key] for name in ("gaia_all", "albireo_epochs"))
+                / methods["joint"][key]
+            )
+
+        spread = [first[name]["k_error"] for name in names]
+        star_gain = [b["stars"]["albireo_all"]["width"] / b["stars"]["albireo_stack"]["width"]
+                     for b in faint_bins[-2:]]  # fmt: skip
+        add(("h2", "Orbits at the faint end", "orbits"))
+        add(
+            (
+                "p",
+                f"A velocity measured on combined data is more precise than a combination of the velocities "
+                f"of single transits. For a binary the mean spectrum cannot be formed, because the lines "
+                f"move, but the transits can be combined through an orbit: the chi-square of each transit "
+                f"against the template is evaluated on a grid of velocities, and the orbit is fitted by "
+                f"minimising the sum of those curves at the velocities it predicts. This is a fit of the "
+                f"orbit to the spectra themselves, with no velocity per transit. It was compared with three "
+                f"fits to velocities on the reference stars of the last section. A circular orbit of known "
+                f"period and phase, with the systemic velocity and the semi-amplitude K free, was fitted to "
+                f"every star for {orbits['draws']} ephemerides, with periods between "
+                f"{orbits['periods'][0]:g} and {orbits['periods'][1]:g} d drawn uniformly in the logarithm "
+                f"and random phases. The stars are constant, so the fitted amplitude is the error of an "
+                f"amplitude. Adding an orbit of amplitude K to the data moves each objective by K along the "
+                f"amplitude, so the statistic that compares an injected orbit with a constant velocity "
+                f"follows from the same fit. The data keep the noise of the real spectra; the template, the "
+                f"centre of each search window and the validity flags are those of a constant star. The "
+                f"fits to velocities use the three components of the last section, separately for valid and "
+                f"flagged transits, and need at least {orbits['min_transits']} transits. An orbit counts as "
+                f"detected where the statistic exceeds the value that {pct(orbits['false_alarm'])} percent "
+                f"of the fits of the same kind exceed without an orbit.",
+            )
+        )
+        add(
+            (
+                "p",
+                f"**Error of the amplitude.** At G_RVS 13 to 13.5 the error of K is "
+                f"{num(mid['gaia_valid']['k_error'], 1)} km/s from the valid published velocities, which "
+                f"allow a fit for {pct(mid['gaia_valid']['share_fit'])} percent of the stars with a median "
+                f"of {num(mid['gaia_valid']['transits'], 0)} transits, "
+                f"{num(mid['gaia_all']['k_error'], 1)} from all published velocities within the window, "
+                f"{num(mid['albireo_epochs']['k_error'], 1)} from the epoch velocities of this study and "
+                f"{num(mid['joint']['k_error'], 1)} from the fit to the spectra, the last three for all "
+                f"stars of the bin (table and Fig. 14, left). For the stars that the valid velocities "
+                f"allow, the four errors are "
+                f"{listed(num(mid[name]['k_error_shared'], 1) for name in names)} km/s. "
+                f"At 13.5 to 14 the valid published velocities allow a fit for "
+                f"{pct(last['gaia_valid']['share_fit'])} percent of the stars, with an error of "
+                f"{num(last['gaia_valid']['k_error'], 1)} km/s where the other three give "
+                f"{listed(num(last[name]['k_error_shared'], 1) for name in names[1:])} km/s for the same "
+                f"stars. For all stars of the bin the three give "
+                f"{num(last['gaia_all']['k_error'], 1)}, {num(last['albireo_epochs']['k_error'], 1)} and "
+                f"{num(last['joint']['k_error'], 1)} km/s, with a fit for "
+                f"{pct(last['gaia_all']['share_fit'])}, {pct(last['albireo_epochs']['share_fit'])} and "
+                f"{pct(last['joint']['share_fit'])} percent. At 12 to 12.5, where few transits are flagged, "
+                f"the four errors are {both((min(spread), max(spread)))} km/s.",
+            )
+        )
+        rows = []
+        for low, methods in sorted(orbit_bins.items()):
+            cell = next(b for b in orbits["bins"] if b["g_low"] == low)
+            row = [f"{cell['g_low']:g}–{cell['g_high']:g}", count(cell["n_stars"])]
+            row += [num(methods[name].get("k_error", float("nan")), 1) for name in names]
+            row += [half_amplitude(methods[name], orbits["amplitudes"]) for name in names]
+            rows.append(row)
+        add(
+            (
+                "table",
+                [
+                    "G_RVS",
+                    "stars",
+                    "error of K: DR4 valid",
+                    "DR4 all",
+                    "albireo epochs",
+                    "spectra",
+                    "half detected at K: DR4 valid",
+                    "DR4 all",
+                    "albireo epochs",
+                    "spectra",
+                ],
+                rows,
+                f"Circular orbit at a known ephemeris on APOGEE stars of constant velocity, in km/s. The "
+                f"error of K is the dispersion of the fitted amplitude over the stars with a fit, which for "
+                f"the valid published velocities are {pct(mid['gaia_valid']['share_fit'])} percent of the "
+                f"stars at 13 to 13.5 and {pct(last['gaia_valid']['share_fit'])} percent at 13.5 to 14. The "
+                f"last four columns give the amplitude at which half of all stars of the bin are detected; "
+                f"a star without a fit counts as not detected.",
+            )
+        )
+        add(
+            (
+                "p",
+                f"**Detection.** Half of the orbits are detected at K = "
+                f"{listed(num(mid[name]['k_half'], 0) for name in names)} km/s in the same order at G_RVS 13 "
+                f"to 13.5, and at {listed(num(last[name]['k_half'], 0) for name in names[1:])} km/s for the "
+                f"last three at 13.5 to 14 (Fig. 14, middle and right). With the valid published "
+                f"velocities the share detected at 13.5 to 14 does not exceed "
+                f"{pct(max(last['gaia_valid']['efficiency']))} percent at any amplitude, because most stars "
+                f"have too few valid transits for a fit.",
+            )
+        )
+        add(
+            (
+                "p",
+                f"**Reading.** For all stars of a bin, the error of K from the fit to the spectra is smaller "
+                f"than that of the better of the two fits to all epoch velocities by a factor of "
+                f"{num(gain(mid, 'k_error'))} at G_RVS 13 to 13.5 and {num(gain(last, 'k_error'))} at "
+                f"13.5 to 14. For the stars that the valid published velocities allow, "
+                f"{count(mid['joint']['n_shared'])} and {count(last['joint']['n_shared'])} of them, the two "
+                f"factors are {num(gain(mid, 'k_error_shared'))} and {num(gain(last, 'k_error_shared'))}, "
+                f"and against the valid velocities themselves "
+                f"{num(mid['gaia_valid']['k_error_shared'] / mid['joint']['k_error_shared'], 1)} and "
+                f"{num(last['gaia_valid']['k_error_shared'] / last['joint']['k_error_shared'], 1)}. At "
+                f"13.5 to 14 the gain over a fit to all epoch velocities therefore comes mostly from the "
+                f"stars with fewer than {orbits['min_transits']} valid transits. At 12 to 12.5 the four fits "
+                f"are equivalent. The components of the fits to "
+                f"velocities were fitted to the residuals of the same stars against APOGEE, which favours "
+                f"those fits. For the velocity of a star in the last section, the "
+                f"mean spectrum is more precise than the median of the epoch velocities of this study by "
+                f"{num(star_gain[0], 1)} and {num(star_gain[1], 1)} for all stars of the two bins, a "
+                f"comparison that does not rest on the model of the residuals. The fits to velocities give "
+                f"every transit of a class the same components. A model that sets them transit by transit "
+                f"was not tried; it could come closer to the fit to the spectra, which weighs each transit "
+                f"through the shape of its curve. No fit to a table of epoch velocities with a model of the "
+                f"residuals by class reached the fit to the spectra, which needs the spectra and a "
+                f"template. The test covers single-lined stars, circular orbits and a known ephemeris, with "
+                f"an amplitude small against the {flag_window:g} km/s window. The validity flags, the "
+                f"template, the rotational broadening and the centre of each search window are those of "
+                f"constant stars. If the outlier probability that raises most flags responds to the spread "
+                f"of the velocities of a source, an orbit moves transits from the valid to the flagged set "
+                f"and the fits to the published velocities do worse than shown here; the fit to the spectra "
+                f"uses no flag. A search in period, eccentric orbits and stars with two sets of lines were "
+                f"not tested.",
+            )
+        )
+        figure(
+            "orbits",
+            "An orbit at a known ephemeris, fitted to APOGEE stars of constant velocity in four ways. Left: "
+            "error of the semi-amplitude for the stars with a fit; an open symbol marks a fit that fewer "
+            "than half of the stars allow. Middle and right: share of all stars of the bin for which an "
+            "orbit of the given semi-amplitude is detected, at G_RVS 13 to 13.5 and 13.5 to 14. The colours "
+            "are those of the left panel.",
+        )
 
     # ------------------------------------------------------------------ checks
     add(("h2", "Conventions and flags", "conventions"))
@@ -1229,6 +1635,21 @@ def content(numbers: dict) -> list[tuple]:
     add(("claims", claims))
 
     # ------------------------------------------------------------------ limitations
+    limit_faint = []
+    if faint_bins:
+        sets = ("gaia_flagged", "albireo_flagged_same", "albireo_flagged")
+        change = max(abs(b[name]["relative_simple"] / b[name]["relative"] - 1.0)
+                     for b in faint_bins for name in sets)  # fmt: skip
+        limit_faint.append(
+            f"The tests of the flagged transits and of orbits use APOGEE stars of constant velocity, about "
+            f"half of them giants. The information of a set of velocities rests on a model of its residuals "
+            f"with three components, fitted against the same references; without the wider component the "
+            f"relative information of the flagged transits changes by up to {pct(change)} percent. The "
+            f"search of this study is centred on the velocity of the star's mean spectrum, and the "
+            f"published flagged velocities are kept within the same window about the source velocity. No "
+            f"binary enters either test, and the orbit test takes the validity flags of the constant stars "
+            f"as they are."
+        )
     add(("h2", "Limitations", "limitations"))
     add(
         (
@@ -1261,6 +1682,7 @@ def content(numbers: dict) -> list[tuple]:
                 f"{pct(cluster[7500]['largest_share'])} percent of them in one cluster. No B star enters it.",
                 "Values of the papers read from figures carry the reading error; the reference sample of the "
                 "validation figures is described in a technical note that was not available.",
+                *limit_faint,
             ],
         )
     )
@@ -1286,6 +1708,7 @@ def content(numbers: dict) -> list[tuple]:
             "python scripts/gaia_dr4_rv_quality.py templates .cache/gaia_dr4_rv_quality/sample.csv\n"
             "python scripts/gaia_dr4_rv_quality.py measure .cache/gaia_dr4_rv_quality/sample.csv --jobs 8\n"
             "python scripts/gaia_dr4_rv_quality.py collect .cache/gaia_dr4_rv_quality/sample.csv\n"
+            "python scripts/gaia_dr4_rv_quality.py curves .cache/gaia_dr4_rv_quality/sample.csv\n"
             "python scripts/gaia_dr4_rv_quality_report.py reduce\n"
             "python scripts/gaia_dr4_rv_quality_report.py analyse\n"
             "python scripts/gaia_dr4_rv_quality_figures.py\n"
@@ -1293,6 +1716,16 @@ def content(numbers: dict) -> list[tuple]:
         )
     )
     return blocks
+
+
+def half_amplitude(method: dict, amplitudes: list[float]) -> str:
+    """The amplitude detected for half of the stars, or the bound the tested range gives."""
+    efficiency = method.get("efficiency")
+    if not efficiency or max(efficiency) < 0.5:
+        return f">{amplitudes[-1]:g}"
+    if efficiency[0] >= 0.5:
+        return f"<{amplitudes[0]:g}"
+    return num(method["k_half"], 0)
 
 
 def has_reference(row: dict) -> bool:
