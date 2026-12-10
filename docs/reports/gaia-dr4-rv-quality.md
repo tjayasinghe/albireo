@@ -11,8 +11,8 @@ pipeline. The results are set against the statements of the DR4 papers ([Blomme 
 (2026)](https://arxiv.org/abs/2612.05093), [Lobel et al.
 (2026)](https://arxiv.org/abs/2612.02866), [Fabricius et al.
 (2026)](https://arxiv.org/abs/2612.02792)). The page and its figures are written by
-`scripts/gaia_dr4_rv_quality_write.py` from the result tables (albireo dd70ee4 with
-uncommitted changes, 2026-12-10 UTC); the values of the papers are entered as read.
+`scripts/gaia_dr4_rv_quality_write.py` from the result tables (albireo 1068428, 2026-12-10
+UTC); the values of the papers are entered as read.
 
 ## Summary
 
