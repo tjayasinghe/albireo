@@ -247,6 +247,9 @@ complete analysis of archival FEROS spectra.
 - [`docs/reports/`](docs/reports/gaia-rvs-eclipsing-binaries.md): a simulated survey of
   7800 Gaia DR4 eclipsing binaries, with both velocities of every RVS transit measured by
   correlation and the orbits that follow.
+- [`docs/reports/gaia-dr4-rv-quality.md`](docs/reports/gaia-dr4-rv-quality.md): a test of
+  the Gaia DR4 epoch radial velocities and their errors, from the published values of 2.2
+  million stars and from a second measurement of the epoch spectra of 21,633 stars.
 - [`CONTRIBUTING.md`](CONTRIBUTING.md): development setup and test requirements.
 
 The pages above are the published documentation, built with MkDocs Material:

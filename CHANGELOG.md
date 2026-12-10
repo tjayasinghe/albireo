@@ -33,6 +33,27 @@ This file records what changed. The reasons are recorded elsewhere:
 
 ### Added
 
+- **A test of the Gaia DR4 radial velocities against the epoch spectra.**
+  [`docs/reports/gaia-dr4-rv-quality.md`](docs/reports/gaia-dr4-rv-quality.md) reports two
+  tests of the published epoch velocities and their errors. The first uses the published
+  values alone, 60,418,987 valid epoch velocities of 2,226,663 stars read from the DR4 bulk
+  repository. The second measures the velocities again from the published epoch spectra of
+  21,633 stars with `todcor` and one synthetic template. The published epoch errors are
+  right to 10 percent from G_RVS = 5 to 12.5; they are too large by 4 to 7 percent at 9 to
+  10.5, too small fainter than 12.5 and too small for templates hotter than 7500 K. On the
+  same transits the scatter of the second measurement is 1.02 to 1.08 times that of the
+  published velocities. Two residuals are not described in the DR4 papers: the source
+  velocity of a star fainter than G_RVS = 11 lies below the median of its own epoch
+  velocities, and the two fields of view differ in the median by −0.08 km/s at G_RVS = 11
+  and −0.33 at 13. Between 7000 and 10,000 K the second measurement lies 1.0 to 3.5 km/s
+  below the published velocities, increasing with rotation; standards and cluster members
+  indicate that the larger part is probably a bias of the second measurement for rapid
+  rotators. The page sets sixteen statements of the DR4 papers against these measurements.
+  It, its twelve figures and its numbers are written by
+  `scripts/gaia_dr4_rv_quality_write.py` from the tables of
+  `scripts/gaia_dr4_rv_quality_report.py`; the data are read by
+  `scripts/gaia_dr4_rv_quality_bulk.py` (which needs `pyarrow`) and measured by
+  `scripts/gaia_dr4_rv_quality.py`. No module of the package changes.
 - **Gaia DR4 epoch spectra by `source_id` (experimental).** `albireo.gaia_dr4` retrieves,
   for one source or many, the RVS epoch spectra (`rvs_epoch_spectrum`), the double-lined
   transit velocities (`rvs_epoch_parameters_double`), the orbital solutions

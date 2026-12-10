@@ -52,6 +52,9 @@ the double star in Cygnus.
 - [Gaia DR4 eclipsing binaries in the RVS](reports/gaia-rvs-eclipsing-binaries.md): a
   simulated survey of 7800 detached eclipsing binaries, with both velocities of every
   transit measured by correlation and the orbits and masses that follow.
+- [Gaia DR4 radial velocities against the epoch spectra](reports/gaia-dr4-rv-quality.md):
+  the published epoch velocities and errors of 2.2 million stars tested on pairs of
+  transits and reference stars, and measured again from the epoch spectra of 21,633 stars.
 
 ## Source
 

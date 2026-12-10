@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gaia DR4 Radial Velocity Check</title>
+<meta name="claude:search" content="A scientific report that checks the radial velocities of the Gaia DR4 release against its published epoch spectra. It gives seven findings, twelve figures and four tables on the precision of one transit, the calibration of the errors, the zero point, hot stars and the faint end, and a table of statements from the release papers with a verdict for each. A long report page with a contents rail and figures that enlarge on click.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=Newsreader:opsz,wght@6..72,400;6..72,500&display=swap" rel="stylesheet">
+<style>
+:root {
+  /* Layout: a narrow contents rail beside one reading column; figures and tables use the full column. */
+  --paper: #ffffff;
+  --ink: #171a1f;
+  --muted: #5b6471;
+  --rule: #e1e5ea;
+  --wash: #f4f6f9;
+  --accent: #1c64c2;
+  --good: #0b7a5c;
+  --good-wash: #e3f5ee;
+  --warn: #8a5a00;
+  --warn-wash: #fbf0d9;
+  --bad: #b3261e;
+  --bad-wash: #fbe6e4;
+  --none-wash: #eceff3;
+  --show-light: block;
+  --show-dark: none;
+  --display: "Newsreader", "Iowan Old Style", Georgia, serif;
+  --body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --paper: #191919;
+    --ink: #ececec;
+    --muted: #a1a6ad;
+    --rule: #303338;
+    --wash: #212325;
+    --accent: #7ab5f5;
+    --good: #5fd0ad;
+    --good-wash: #153229;
+    --warn: #e8b85a;
+    --warn-wash: #3a2d12;
+    --bad: #f2928b;
+    --bad-wash: #3d1c1a;
+    --none-wash: #2a2d31;
+    --show-light: none;
+    --show-dark: block;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #191919;
+  --ink: #ececec;
+  --muted: #a1a6ad;
+  --rule: #303338;
+  --wash: #212325;
+  --accent: #7ab5f5;
+  --good: #5fd0ad;
+  --good-wash: #153229;
+  --warn: #e8b85a;
+  --warn-wash: #3a2d12;
+  --bad: #f2928b;
+  --bad-wash: #3d1c1a;
+  --none-wash: #2a2d31;
+  --show-light: none;
+  --show-dark: block;
+}
+* { box-sizing: border-box; }
+html { scroll-padding-top: 1.5rem; }
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 400 1rem/1.62 var(--body);
+  -webkit-text-size-adjust: 100%;
+}
+a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 0.15em; }
+a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 2px; }
+code { font: 400 0.88em var(--mono); background: var(--wash); padding: 0.08em 0.3em; border-radius: 3px; }
+.wrap { max-width: 78rem; margin: 0 auto; padding: 0 clamp(1rem, 4vw, 2.5rem); }
+
+header.mast { padding: clamp(2rem, 6vw, 4.5rem) 0 2rem; border-bottom: 1px solid var(--rule); }
+.kicker { font: 500 0.78rem/1.4 var(--mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin: 0 0 1rem; }
+h1 { font: 400 clamp(2rem, 5vw, 3.4rem)/1.08 var(--display); letter-spacing: -0.012em; margin: 0 0 1.25rem; max-width: 20ch; text-wrap: balance; }
+.lede { font-size: 1.06rem; color: var(--ink); max-width: 68ch; margin: 0; }
+dl.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 1.25rem 2rem; margin: 2.25rem 0 0; }
+dl.stats div { border-top: 2px solid var(--ink); padding-top: 0.7rem; display: flex; flex-direction: column-reverse; gap: 0.2rem; }
+dl.stats dd { margin: 0; font: 400 1.85rem/1.1 var(--display); font-variant-numeric: tabular-nums; }
+dl.stats dt { color: var(--muted); font-size: 0.86rem; line-height: 1.35; }
+
+.layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2.5rem; padding: 2.5rem 0 4rem; }
+nav.contents { display: none; }
+@media (min-width: 68rem) {
+  .layout { grid-template-columns: 12.5rem minmax(0, 1fr); gap: 3.5rem; }
+  nav.contents { display: block; position: sticky; top: 1.5rem; align-self: start; max-height: calc(100vh - 3rem); overflow: auto; }
+}
+nav.contents p { font: 500 0.74rem/1.4 var(--mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin: 0 0 0.7rem; }
+nav.contents ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.1rem; border-left: 1px solid var(--rule); }
+nav.contents a { display: block; padding: 0.28rem 0 0.28rem 0.9rem; margin-left: -1px; border-left: 2px solid transparent; color: var(--muted); text-decoration: none; font-size: 0.86rem; line-height: 1.35; }
+nav.contents a:hover { color: var(--ink); }
+nav.contents a[aria-current="true"] { color: var(--ink); border-left-color: var(--accent); }
+
+main { min-width: 0; }
+section { padding: 0 0 2.75rem; }
+section + section { border-top: 1px solid var(--rule); padding-top: 2.5rem; }
+h2 { font: 400 clamp(1.5rem, 3vw, 2rem)/1.15 var(--display); margin: 0 0 1.1rem; text-wrap: balance; max-width: 30ch; }
+main p, main ul, main ol { max-width: 68ch; margin: 0 0 1.05rem; }
+main ul { padding-left: 1.15rem; }
+main ul li { margin-bottom: 0.6rem; }
+strong { font-weight: 600; }
+
+ol.findings { list-style: none; counter-reset: finding; padding: 0; max-width: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr)); gap: 0 3rem; }
+ol.findings li { counter-increment: finding; position: relative; padding: 1.05rem 0 1.05rem 3rem; border-top: 1px solid var(--rule); font-size: 0.95rem; line-height: 1.55; }
+ol.findings li::before { content: counter(finding); position: absolute; left: 0; top: 0.75rem; font: 400 1.9rem/1 var(--display); color: var(--accent); font-variant-numeric: tabular-nums; }
+
+figure.fig { margin: 1.75rem 0 2rem; }
+figure.fig .zoom { display: block; width: 100%; padding: 0; border: 0; background: none; cursor: zoom-in; }
+figure.fig img { width: 100%; max-width: 100%; height: auto; }
+figure.fig img.light { display: var(--show-light); }
+figure.fig img.dark { display: var(--show-dark); }
+figcaption, p.caption { color: var(--muted); font-size: 0.86rem; line-height: 1.5; max-width: 76ch; margin-top: 0.6rem; }
+figcaption b { color: var(--ink); font-weight: 600; }
+
+.table { overflow-x: auto; margin: 1.5rem 0 0; border-top: 2px solid var(--ink); border-bottom: 1px solid var(--rule); }
+table { border-collapse: collapse; width: 100%; font-size: 0.86rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 0.5rem 0.75rem; white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; padding-left: 0; }
+th { font-weight: 500; color: var(--muted); border-bottom: 1px solid var(--rule); white-space: normal; vertical-align: bottom; line-height: 1.3; }
+tbody tr + tr td { border-top: 1px solid var(--rule); }
+.claims th, .claims td { text-align: left; white-space: normal; vertical-align: top; line-height: 1.45; }
+.claims td:first-child { min-width: 16rem; max-width: 26rem; }
+.claims td:nth-child(2) { min-width: 15rem; max-width: 26rem; color: var(--ink); }
+.claims td:last-child { white-space: nowrap; }
+.pill { display: inline-flex; align-items: baseline; gap: 0.4em; padding: 0.16rem 0.6rem; border-radius: 999px; font-size: 0.8rem; font-weight: 500; white-space: nowrap; }
+.pill.good { color: var(--good); background: var(--good-wash); }
+.pill.warn { color: var(--warn); background: var(--warn-wash); }
+.pill.bad { color: var(--bad); background: var(--bad-wash); }
+.pill.none { color: var(--muted); background: var(--none-wash); }
+
+pre { background: var(--wash); border: 1px solid var(--rule); border-radius: 4px; padding: 1rem 1.1rem; overflow-x: auto; font: 400 0.8rem/1.6 var(--mono); max-width: 100%; }
+pre code { background: none; padding: 0; font: inherit; }
+footer { border-top: 1px solid var(--rule); padding: 1.5rem 0 3rem; color: var(--muted); font-size: 0.84rem; }
+
+dialog#lightbox { border: 0; padding: 0; background: var(--paper); max-width: min(96vw, 110rem); max-height: 94vh; overflow: auto; cursor: zoom-out; }
+dialog#lightbox::backdrop { background: rgba(10, 12, 14, 0.72); }
+dialog#lightbox img { display: block; width: min(94vw, 108rem); height: auto; }
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="mast">
+    <p class="kicker">Gaia DR4 · Radial Velocity Spectrometer · measured with albireo</p>
+    <h1>{{TITLE}}</h1>
+    <p class="lede">{{LEDE}}</p>
+    <dl class="stats">{{STATS}}</dl>
+  </header>
+  <div class="layout">
+    <nav class="contents" aria-label="Contents">
+      <p>Contents</p>
+      <ol>{{NAV}}</ol>
+    </nav>
+    <main>
+{{BODY}}
+    </main>
+  </div>
+  <footer>Written from the result tables by <code>scripts/gaia_dr4_rv_quality_write.py</code> ({{PROVENANCE}}). Data: ESA Gaia DR4, read anonymously from the bulk repository.</footer>
+</div>
+<dialog id="lightbox" aria-label="Enlarged figure"><img alt=""></dialog>
+<script>
+(function () {
+  var dialog = document.getElementById("lightbox");
+  var target = dialog ? dialog.querySelector("img") : null;
+  Array.prototype.forEach.call(document.querySelectorAll(".zoom"), function (button) {
+    button.addEventListener("click", function () {
+      var shown = Array.prototype.filter.call(button.querySelectorAll("img"), function (image) {
+        return getComputedStyle(image).display !== "none";
+      })[0];
+      if (!shown || !dialog || !dialog.showModal) { return; }
+      target.src = shown.currentSrc || shown.src;
+      target.alt = shown.alt;
+      try { dialog.showModal(); } catch (error) { /* the figure stays readable in the page */ }
+    });
+  });
+  if (dialog) { dialog.addEventListener("click", function () { dialog.close(); }); }
+
+  var links = Array.prototype.slice.call(document.querySelectorAll("nav.contents a"));
+  var still = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  links.forEach(function (link) {
+    link.addEventListener("click", function (event) {
+      var section = document.getElementById(link.getAttribute("href").slice(1));
+      if (!section) { return; }
+      event.preventDefault();
+      section.scrollIntoView({ behavior: still ? "auto" : "smooth", block: "start" });
+    });
+  });
+  if ("IntersectionObserver" in window && links.length) {
+    var observer = new IntersectionObserver(function (entries) {
+      entries.forEach(function (entry) {
+        if (!entry.isIntersecting) { return; }
+        links.forEach(function (link) {
+          link.setAttribute("aria-current", link.getAttribute("href") === "#" + entry.target.id ? "true" : "false");
+        });
+      });
+    }, { rootMargin: "-10% 0px -75% 0px" });
+    Array.prototype.forEach.call(document.querySelectorAll("main section"), function (section) { observer.observe(section); });
+  }
+})();
+</script>
+</body>
+</html>

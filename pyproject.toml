@@ -121,6 +121,10 @@ ignore = ["E741"]
 # The report builder holds its page as a string literal, with Markdown tables whose rows
 # are one line each.
 "scripts/rvs_eb_report.py" = ["E501"]
+# The same, with the typography of the page (a true minus sign, a multiplication sign).
+"scripts/gaia_dr4_rv_quality_write.py" = ["E501", "RUF001"]
+# Figure labels carry a true minus sign and en dashes for ranges.
+"scripts/gaia_dr4_rv_quality_figures.py" = ["RUF001"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
