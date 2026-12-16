@@ -1539,6 +1539,99 @@ class GaiaDR4Source:
         reasons = self.spectra.reasons(contaminated=contaminated, min_ccds=min_ccds)
         return self.spectra.transit_id[[not r for r in reasons]]
 
+    def velocity_curves(
+        self,
+        template,
+        velocity,
+        *,
+        contaminated: bool = False,
+        min_ccds: int = 1,
+        transits: Sequence[int] | None = None,
+        region: tuple[float, float] | None = None,
+        mask: Sequence[tuple[float, float]] = (),
+        lsf_sigma_v: Mapping[str, Any] | None = None,
+        nuisance_order: int | None = 0,
+        scale: str = "fixed",
+        error_scale: float = 1.0,
+    ):
+        """The chi-square of one template at every transit and every velocity of an axis.
+
+        :func:`albireo.curves.velocity_curves` on :meth:`dataset`, with the epochs labelled
+        by ``transit_id``, the transits with deblended CCD spectra flagged, and every
+        transit that :meth:`dataset` leaves out recorded in ``excluded`` with its reason.
+        The times are BJD in TDB (:func:`obs_time_to_bjd_tdb`). nssvet times the transits
+        from its own epoch table, in TCB, by ``transit_id``; the two scales differ by 18 to
+        21 s over the DR4 interval.
+
+        Parameters
+        ----------
+        template, velocity, lsf_sigma_v, nuisance_order, scale
+            As in :func:`albireo.curves.velocity_curves`. Pass ``lsf_sigma_v=None`` for a
+            template at the RVS resolution, or ``{INSTRUMENT: albireo.forward.PER_EPOCH}``
+            to convolve an intrinsic template with each epoch's declared width.
+        contaminated, min_ccds, transits, region, mask
+            As in :meth:`dataset`.
+        error_scale
+            Factor on the published ``flux_error``; default 1.0. The curves are diagonal
+            chi-squares, and with a diagonal noise model the published errors offset the
+            correlation that the archive's interpolation introduced (:data:`ERROR_SCALE`).
+            :data:`ERROR_SCALE` would make the curves narrower than the data support.
+
+        Returns
+        -------
+        albireo.curves.VelocityCurves
+        """
+        from albireo.curves import velocity_curves
+
+        dataset = self.dataset(
+            contaminated=contaminated,
+            min_ccds=min_ccds,
+            error_scale=error_scale,
+            transits=transits,
+            region=region,
+            mask=mask,
+        )
+        spectra = self.spectra
+        assert spectra is not None  # dataset() raises otherwise
+        reasons = spectra.reasons(contaminated=contaminated, min_ccds=min_ccds)
+        wanted = None if transits is None else {int(t) for t in transits}
+        kept, excluded = [], {}
+        for k, reason in enumerate(reasons):
+            transit = int(spectra.transit_id[k])
+            if reason:
+                excluded[str(transit)] = reason
+            elif wanted is not None and transit not in wanted:
+                excluded[str(transit)] = "not among the requested transits"
+            else:
+                kept.append(k)
+        if len(kept) != dataset.n_epochs:  # dataset() and this selection must agree
+            raise RuntimeError(f"{len(kept)} transits selected for {dataset.n_epochs} epochs")
+        return velocity_curves(
+            dataset,
+            template,
+            velocity,
+            lsf_sigma_v=lsf_sigma_v,
+            nuisance_order=nuisance_order,
+            scale=scale,
+            epoch_id=spectra.transit_id[kept],
+            id_name="transit_id",
+            flag=spectra.deblended_ccds[kept] > 0,
+            excluded=excluded,
+            metadata={
+                "source_id": str(self.source_id),
+                "release": "Gaia DR4",
+                "product": "rvs_epoch_spectrum",
+                "time_scale": "TDB",
+                "time": "BJD from obs_time_rv (albireo.gaia_dr4.obs_time_to_bjd_tdb)",
+                "error_scale": float(error_scale),
+                "flag": "deblended_ccds > 0",
+                "contaminated_kept": bool(contaminated),
+                "min_ccds": int(min_ccds),
+                "region_angstrom": None if region is None else [float(x) for x in region],
+                "mask_angstrom": [[float(lo), float(hi)] for lo, hi in mask],
+            },
+        )
+
     def velocity_table(self, *, transits: Sequence[int] | None = None):
         """Gaia's double-lined velocities as an albireo :class:`~albireo.todcor.VelocityTable`.
 

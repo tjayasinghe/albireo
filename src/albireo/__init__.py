@@ -31,6 +31,7 @@ from albireo.archive import (
 )
 from albireo.benchmark import BenchmarkConfig, BenchmarkRun, Tier, run_benchmark, write_report
 from albireo.calibrate import DetectionLimit, detection_limit
+from albireo.curves import VelocityCurves, read_velocity_curves, velocity_curves
 from albireo.data import Dataset, EpochData
 from albireo.examples import clear_example_cache, example_info, example_names, load_example
 from albireo.facade import (
@@ -359,6 +360,7 @@ __all__ = [
     "Tier",
     "TodcorBatch",
     "TodcorSurface",
+    "VelocityCurves",
     "VelocityTable",
     "air_to_vacuum",
     "bin_edges_from_centers",
@@ -449,6 +451,7 @@ __all__ = [
     "read_pepsi",
     "read_population",
     "read_spectrum",
+    "read_velocity_curves",
     "rebin_operator",
     "refit_draws",
     "region_coverage",
@@ -494,6 +497,7 @@ __all__ = [
     "todcor_surface",
     "true_anomaly",
     "vacuum_to_air",
+    "velocity_curves",
     "window_profile",
     "with_ar1",
     "with_data",

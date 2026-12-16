@@ -76,6 +76,7 @@ nav:
       - Spectral libraries: api/library.md
       - Stellar labels: api/match.md
       - Epoch velocities (TODCOR): api/todcor.md
+      - Velocity curves (experimental): api/curves.md
       - Templates fitted to the epochs: api/templatefit.md
       - Orbits from velocity tables: api/rvorbit.md
       - Pipeline and command line: api/pipeline.md

@@ -153,6 +153,16 @@ instead, which may exchange the names. The light fractions are an assumption the
 cannot check; `g_luminosity_ratio` (G band, eclipsing solutions only) is used where the
 solution publishes it, and otherwise `light=` is required.
 
+## Velocity curves
+
+`GaiaDR4Source.velocity_curves(template, velocity)` returns the chi-square of one template
+at every transit on a shared velocity axis ([`albireo.curves`](curves.md)), for orbit fits
+to the spectra of stars too faint for a velocity per transit. The epochs are labelled by
+`transit_id`, the transits with deblended CCD spectra are flagged, and every transit that
+`dataset()` leaves out is recorded with its reason. A curve is a diagonal chi-square, so
+the method keeps the published errors (`error_scale=1.0`) for the reason given under *The
+noise* above.
+
 ## Validation
 
 Fourteen double-lined sources were disentangled with the orbit declared from their NSS

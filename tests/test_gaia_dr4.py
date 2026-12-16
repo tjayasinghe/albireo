@@ -676,6 +676,46 @@ def test_the_diagonal_model_keeps_the_published_errors():
     assert g._is_diagonal(Fixed(0.0)) and not g._is_diagonal(Fixed(0.24))
 
 
+def _rvs_template():
+    grid = ab.LogGrid.from_wavelength_range(8400.0, 8760.0, dv_kms=2.0)
+    x = np.log(grid.wave)
+    deviation = np.zeros(grid.n)
+    for line in (8500.4, 8544.4, 8664.5):  # the calcium triplet, vacuum
+        deviation -= 0.3 * np.exp(-0.5 * ((x - np.log(line)) / (12.0 / ab.C_KMS)) ** 2)
+    return ab.Template("star", grid, deviation, v_zero_kms=0.0)
+
+
+def test_velocity_curves_keep_the_published_errors_and_every_transit():
+    methods = [3] * 10
+    methods[2] = 4
+    rows = _spectrum_rows(n=10, methods=methods, contaminated={3})
+    rows[5]["deblended_ccds"] = 2
+    spectra = g.read_epoch_spectra(_csv(SPECTRUM_HEADER, rows).encode())[SID]
+    source = g.GaiaDR4Source(SID, {"has_epoch_rvs": 3}, (), spectra, None)
+    axis = np.arange(-100.0, 100.1, 2.0)
+    curves = source.velocity_curves(_rvs_template(), axis, scale="free")
+    kept = source.kept_transits()
+    assert curves.epoch_id == tuple(str(int(t)) for t in kept) and curves.id_name == "transit_id"
+    reasons = spectra.reasons()
+    assert curves.excluded == {
+        str(int(spectra.transit_id[k])): reasons[k] for k in range(10) if reasons[k]
+    }
+    assert set(curves.excluded) | set(curves.epoch_id) == {str(int(t)) for t in spectra.transit_id}
+    np.testing.assert_array_equal(curves.flag, kept == spectra.transit_id[5])
+    np.testing.assert_array_equal(curves.bjd, spectra.bjd[[not r for r in reasons]])
+    assert curves.metadata["time_scale"] == "TDB" and curves.metadata["source_id"] == str(SID)
+    assert curves.metadata["error_scale"] == 1.0
+    # The fixture's noise has the size of its published error: with the published errors
+    # the reduced chi-square is one, with ERROR_SCALE it would be 1 / 0.85^2.
+    assert np.median(curves.reduced_chi2) == pytest.approx(1.0, abs=0.06)
+    scaled = source.velocity_curves(_rvs_template(), axis, scale="free", error_scale=g.ERROR_SCALE)
+    assert np.median(scaled.reduced_chi2) == pytest.approx(1.0 / g.ERROR_SCALE**2, rel=0.06)
+    # A selection of transits leaves the others accounted for.
+    chosen = source.velocity_curves(_rvs_template(), axis, transits=kept[:2])
+    assert chosen.epoch_id == tuple(str(int(t)) for t in kept[:2])
+    assert sum(r == "not among the requested transits" for r in chosen.excluded.values()) == 6
+
+
 # -- the archive client ------------------------------------------------------------------
 
 
