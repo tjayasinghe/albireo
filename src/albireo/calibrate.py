@@ -27,9 +27,9 @@ exceedance never exceeds the nominal rate, and no false-alarm probability below
 ``1 / (N + 1)`` is reported.
 
 The calibration is conditional on the assumed ``K_1``, orbit, light fractions and
-companion spectrum. The null trials are drawn at the ``K_1``, orbit and light fractions
-the scan assumes, so the threshold is self-consistent with those assumptions and cannot
-show that any of them is wrong. ``K_1`` matters most, because an error in it inflates
+companion spectrum. By default the null trials are drawn at the ``K_1``, orbit and light
+fractions the scan assumes, so the threshold is self-consistent with those assumptions
+and cannot show that any of them is wrong. ``K_1`` matters most, because an error in it inflates
 ``D``. Unremoved primary signal is coherent across epochs, the companion's free spectrum
 absorbs it, and the peak grows. A ``K_1`` 10% high tripled the detection statistic and
 lowered the recovered companion's correlation with the injected line pattern from 0.96 to
@@ -39,6 +39,42 @@ lowered the recovered companion's correlation with the injected line pattern fro
 one with deeper lines than assumed is found below the quoted limit. The default template
 is the primary's own recovered spectrum, the usual assumption in the literature. The
 assumption should be quoted with the limit.
+
+Four options separate the trials from the scan's assumptions, so that the calibration can
+measure what a self-consistent one cannot (``docs/math.md`` section 6.2). With all of
+them off the trials are those of the self-consistent calibration, draw for draw. They are
+off by default, except that a dataset can state the noise and templates its data call
+for, and the defaults then follow it: a Gaia DR4 dataset
+(:class:`albireo.gaia_dr4.GaiaDR4Dataset`) calls for the measured DR4 noise and posterior
+templates.
+
+* ``k2_true=(low, high)`` draws each injected companion's semi-amplitude uniformly from
+  that interval, so that a companion falls between the trial values of the scan as a
+  real one would. A companion injected on a trial value is recovered at its own value,
+  which no real companion is.
+* ``draw_k1_sigma`` draws the injected primary's ``K_1`` per trial from a normal
+  distribution about the assumed value, in the companion-free trials as well. The
+  threshold then includes the peaks that an error in ``K_1`` produces.
+* ``draw_noise_scale`` and ``draw_noise_correlation`` give the drawn noise its own
+  standard deviation, relative to the dataset's errors, and its own AR(1) coefficient,
+  while the scan keeps its own noise model. A dataset whose published errors are wrong
+  or whose noise is correlated is then calibrated with the noise it has rather than the
+  noise the scan assumes.
+* ``draw_templates="posterior"`` injects, in each trial, a draw of the primary's spectrum
+  (and of the telluric and nebular ones) from the conditional posterior of the
+  no-companion fit, instead of its posterior mean. The posterior mean is smoother than
+  the spectrum it estimates, and a model with one more free component can recover part
+  of what the smoothing removed. On Gaia DR4 RVS spectra the posterior mean raised the
+  companion-free peaks, and of the draws tried only the measured DR4 noise with
+  posterior templates gave a null of the right size on SB1 control sources
+  (``docs/benchmarks.md``).
+
+Every trial also records the trial ``K_2`` at its peak. A detection at the wrong
+semi-amplitude is a detection but not a localization, and the two are reported
+separately: :attr:`DetectionLimit.localization` counts the injected trials that are
+detected and peak within ``k2_tolerance`` of the injected ``K_2``. Completeness,
+localization and the false-alarm probability have exact binomial intervals
+(:meth:`DetectionLimit.completeness_interval`).
 """
 
 from __future__ import annotations
@@ -46,16 +82,19 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 
 from albireo.data import Dataset
-from albireo.forward import with_data, with_light_fractions
+from albireo.forward import with_ar1, with_data, with_jitter, with_light_fractions
 from albireo.grids import LogGrid
 from albireo.inference import MarginalOrbitModel
+from albireo.likelihood import _unpack
 from albireo.priors import SmoothnessPrior
 from albireo.scan import _check_search, _k1_quadrature, _logsumexp, _scan_grids
 from albireo.simulate import _model_applier, resimulate
+from albireo.solver import sample_standard
 
 __all__ = ["DetectionLimit", "detection_limit"]
 
@@ -69,6 +108,13 @@ class DetectionLimit:
     a search reports, and calibrating the pointwise statistic instead understates the
     false-alarm rate. ``signal_peaks`` is the same quantity with a companion injected,
     one row per rung of ``ell2_grid``.
+
+    ``null_k2_peaks`` and ``signal_k2_peaks`` hold the trial ``K_2`` at which each of
+    those maxima falls, and ``signal_k2_true`` the ``K_2`` at which each companion was
+    injected. ``k2_true`` is a number, or the ``(low, high)`` interval from which the
+    injected ``K_2`` were drawn. ``draws`` records how the trials differ from the scan's
+    assumptions (the ``draw_*`` arguments of :func:`detection_limit`; ``None`` where they
+    do not).
     """
 
     ell2_grid: np.ndarray  # injected companion light fractions
@@ -80,10 +126,15 @@ class DetectionLimit:
     completeness: np.ndarray  # (n_ell,) fraction of injected trials above threshold
     confidence: float
     ell2_limit: float  # smallest ell_2 detected at `confidence` (nan if never reached)
-    k2_true: float
+    k2_true: float | tuple[float, float]
     k2_grid: np.ndarray
     k1_marginalized: bool
     limit_is_bracketed: bool = True  # False when the ladder never straddles `confidence`
+    null_k2_peaks: np.ndarray | None = None  # (n_null,) trial K2 at each null maximum
+    signal_k2_peaks: np.ndarray | None = None  # (n_ell, n_trials) trial K2 at each maximum
+    signal_k2_true: np.ndarray | None = None  # (n_ell, n_trials) injected K2 of each trial
+    k2_tolerance: float = float("nan")  # largest |K2 at peak - injected K2| that localizes
+    draws: Mapping | None = None  # the draw_* arguments: how the trials depart from the scan
 
     @property
     def n_null(self) -> int:
@@ -99,6 +150,62 @@ class DetectionLimit:
         null trials.
         """
         return float((1 + np.count_nonzero(self.null_peaks >= d)) / (self.n_null + 1))
+
+    @property
+    def detected(self) -> np.ndarray:
+        """``(n_ell, n_trials)``: whether each injected trial's peak exceeds the threshold."""
+        return self.signal_peaks > self.threshold
+
+    @property
+    def localized(self) -> np.ndarray:
+        """``(n_ell, n_trials)``: detected, and peaked within ``k2_tolerance`` of the truth.
+
+        A peak at the wrong semi-amplitude is a detection of something, but not a
+        measurement of the companion that was injected.
+        """
+        if self.signal_k2_peaks is None or self.signal_k2_true is None:
+            raise ValueError("this result does not record where the injected trials peaked")
+        near = np.abs(self.signal_k2_peaks - self.signal_k2_true) <= self.k2_tolerance
+        return self.detected & near
+
+    @property
+    def localization(self) -> np.ndarray:
+        """``(n_ell,)``: the fraction of injected trials that are :attr:`localized`."""
+        return np.mean(self.localized, axis=1)
+
+    def completeness_interval(self, level: float = 0.95) -> np.ndarray:
+        """``(n_ell, 2)``: Clopper-Pearson interval of the completeness of each rung.
+
+        The interval is exact for the binomial count of detected trials and conservative
+        (its coverage is at least ``level``). It describes the uncertainty from the number
+        of injected trials at a given threshold. The threshold is itself estimated from
+        the companion-free trials, and that uncertainty is not included.
+        """
+        n = self.signal_peaks.shape[1]
+        return _binomial_interval(np.count_nonzero(self.detected, axis=1), n, level)
+
+    def localization_interval(self, level: float = 0.95) -> np.ndarray:
+        """``(n_ell, 2)``: Clopper-Pearson interval of :attr:`localization`."""
+        n = self.signal_peaks.shape[1]
+        return _binomial_interval(np.count_nonzero(self.localized, axis=1), n, level)
+
+    def false_alarm_interval(self, d: float, level: float = 0.95) -> tuple[float, float]:
+        """Clopper-Pearson interval of the probability that noise alone exceeds ``d``.
+
+        From the number of companion-free trials whose peak is at least ``d``. Its upper
+        end states how small a false-alarm rate the trials can support: with no trial
+        above ``d`` it is ``1 - ((1 - level) / 2) ** (1 / n_null)``, about
+        ``3.7 / n_null`` at ``level = 0.95``, not zero.
+        """
+        k = np.count_nonzero(self.null_peaks >= d)
+        lo, hi = _binomial_interval(np.asarray([k]), self.n_null, level)[0]
+        return float(lo), float(hi)
+
+    def _quoted_rung(self) -> int:
+        """The rung the summary describes: the first at or above the limit, else the last."""
+        if np.isfinite(self.ell2_limit):
+            return int(np.nonzero(self.ell2_grid >= self.ell2_limit - 1e-15)[0][0])
+        return int(self.ell2_grid.size - 1)
 
     def summary(self) -> str:
         """One-paragraph statement of the result."""
@@ -123,14 +230,105 @@ class DetectionLimit:
                 f"{100.0 * self.ell2_grid[-1]:.2f}% of the light) reached {pct:.0f}% "
                 f"completeness, so the search sets no limit at this confidence"
             )
-        return (
+        if isinstance(self.k2_true, tuple):
+            injected = (
+                f"K_2 drawn uniformly from {self.k2_true[0]:.1f} to {self.k2_true[1]:.1f} km/s"
+            )
+        else:
+            injected = f"K_2 = {self.k2_true:.1f} km/s"
+        text = (
             f"{limit}, against a detection threshold D > {self.threshold:.1f} set at a "
             f"{100.0 * self.false_alarm:.2g}% false-alarm probability from "
             f"{self.n_null} companion-free trials (resolution floor "
-            f"{100.0 * self.fap_floor:.2g}%). Companion injected at "
-            f"K_2 = {self.k2_true:.1f} km/s; K_1 "
+            f"{100.0 * self.fap_floor:.2g}%). Companion injected at {injected}; K_1 "
             f"{'marginalized' if self.k1_marginalized else 'held fixed'}."
         )
+        if self.signal_k2_peaks is not None and self.signal_k2_true is not None:
+            i = self._quoted_rung()
+            n = self.signal_peaks.shape[1]
+            lo, hi = self.completeness_interval()[i]
+            text += (
+                f" At ell_2 = {100.0 * self.ell2_grid[i]:.2f}%, "
+                f"{int(np.count_nonzero(self.detected[i]))} of {n} injected trials were "
+                f"detected (95% interval {lo:.2f}-{hi:.2f}), and "
+                f"{int(np.count_nonzero(self.localized[i]))} of them peaked within "
+                f"{self.k2_tolerance:.1f} km/s of the injected K_2."
+            )
+        departures = _describe_draws(self.draws)
+        if departures:
+            text += f" The trials depart from the scan's assumptions: {departures}."
+        return text
+
+
+def _describe_draws(draws: Mapping | None) -> str:
+    """The departures of the trials from the scan's assumptions, as one clause."""
+    if not draws:
+        return ""
+    parts = []
+    if draws.get("noise_scale") is not None:
+        parts.append(f"noise {draws['noise_scale']:.3g} times the dataset's errors")
+    if draws.get("noise_correlation") is not None:
+        parts.append(f"an AR(1) noise coefficient of {draws['noise_correlation']:.3g}")
+    if draws.get("k1_sigma"):
+        parts.append(f"K_1 scattered by {draws['k1_sigma']:.3g} km/s")
+    if draws.get("templates") == "posterior":
+        parts.append("templates drawn from the posterior of the no-companion fit")
+    if len(parts) > 1:
+        return ", ".join(parts[:-1]) + " and " + parts[-1]
+    return "".join(parts)
+
+
+_DRAW_ARGUMENTS = ("draw_noise_scale", "draw_noise_correlation", "draw_templates")
+
+
+def _stated_draws(
+    dataset,
+    noise_scale,
+    noise_correlation,
+    templates,
+    *,
+    templates_given: bool,
+) -> tuple[float | None, float | None, str]:
+    """Resolve ``"auto"`` in the three draw arguments against the dataset's statement.
+
+    A dataset states the trials its data call for through ``calibration_draws``, a
+    mapping of the draw argument names to values (:class:`albireo.gaia_dr4.GaiaDR4Dataset`).
+    An argument other than ``"auto"`` is returned as given.
+    """
+    stated = dict(getattr(dataset, "calibration_draws", None) or {})
+    unknown = sorted(set(stated) - set(_DRAW_ARGUMENTS))
+    if unknown:
+        raise ValueError(f"the dataset's calibration_draws names unknown arguments {unknown}")
+    given = {
+        "draw_noise_scale": noise_scale,
+        "draw_noise_correlation": noise_correlation,
+        "draw_templates": templates,
+    }
+    fallback = {"draw_noise_scale": None, "draw_noise_correlation": None, "draw_templates": "mean"}
+    out = {}
+    for name, value in given.items():
+        if isinstance(value, str) and value == "auto":
+            if name == "draw_templates" and templates_given:
+                value = "mean"
+            else:
+                value = stated.get(name, fallback[name])
+        elif isinstance(value, str) and name != "draw_templates":
+            raise ValueError(f"{name} must be a number, None or 'auto'; got {value!r}")
+        out[name] = value
+    return out["draw_noise_scale"], out["draw_noise_correlation"], out["draw_templates"]
+
+
+def _binomial_interval(k: np.ndarray, n: int, level: float) -> np.ndarray:
+    """``(len(k), 2)``: two-sided Clopper-Pearson intervals of ``k`` successes in ``n``."""
+    if not 0.0 < level < 1.0:
+        raise ValueError(f"level must lie in (0, 1); got {level}")
+    from scipy.stats import beta
+
+    k = np.asarray(k, dtype=np.float64)
+    tail = 0.5 * (1.0 - level)
+    lo = np.where(k > 0, beta.ppf(tail, np.maximum(k, 1.0), n - k + 1.0), 0.0)
+    hi = np.where(k < n, beta.ppf(1.0 - tail, k + 1.0, np.maximum(n - k, 1.0)), 1.0)
+    return np.stack([lo, hi], axis=-1)
 
 
 def _threshold_at(null_peaks: np.ndarray, false_alarm: float) -> float:
@@ -234,6 +432,11 @@ def detection_limit(
     false_alarm: float = 0.01,
     confidence: float = 0.95,
     seed: int = 0,
+    k2_tolerance: float | None = None,
+    draw_k1_sigma: float | None = None,
+    draw_noise_scale: float | str | None = "auto",
+    draw_noise_correlation: float | str | None = "auto",
+    draw_templates: str = "auto",
     telluric: bool = False,
     nebular: bool = False,
     nebular_v_kms: float = 0.0,
@@ -263,7 +466,11 @@ def detection_limit(
         amplitude is set independently by ``ell2_grid``: the assumption is part of the
         analysis, and the limit refers to the true fraction.
     k2_true
-        Semi-amplitude [km/s] at which the companion is injected. In an SB2 the
+        Semi-amplitude [km/s] at which the companion is injected, or a ``(low, high)``
+        pair from which each injected trial draws its own uniformly. A value on
+        ``k2_grid`` is recovered at a trial value equal to the truth, which a real
+        companion is not; an interval that spans several grid steps calibrates the scan
+        for companions between them. In an SB2 the
         components move in antiphase, so their relative velocity never drops below
         roughly ``K_1``, and the limit is nearly flat in ``K_2`` whenever ``K_1`` is
         large. Measured limits are 0.292 / 0.296 / 0.297% at ``K_2`` = 20 / 40 / 65 km/s
@@ -304,7 +511,46 @@ def detection_limit(
         Completeness at which the reported limit is quoted (default 0.95).
     seed
         Base seed. Every trial receives its own derived seed, so the calibration is
-        reproducible and no two trials share a noise draw.
+        reproducible and no two trials share a noise draw. The ``K_1``, ``K_2`` and
+        template draws of a trial come from streams of its own seed separate from the
+        noise, so that switching one of them on leaves the others unchanged.
+    k2_tolerance
+        Largest difference [km/s] between the trial ``K_2`` at an injected trial's peak
+        and the injected ``K_2`` for which the trial counts as localized
+        (:attr:`DetectionLimit.localization`). It should be fixed before the
+        calibration is run. Default: the larger of the largest step of ``k2_grid`` and
+        the largest LSF width in ``lsf_sigma_v``, a ``K_2`` error that moves the
+        companion's lines at their largest separation by about one LSF width.
+    draw_k1_sigma
+        Standard deviation [km/s] of the injected primary's ``K_1`` about ``k1``, drawn
+        per trial, in the companion-free trials as well. The scan keeps ``k1`` (or its
+        quadrature, with ``k1_sigma``). Default: ``K_1`` is injected at ``k1``.
+    draw_noise_scale, draw_noise_correlation
+        Standard deviation of the drawn noise relative to the dataset's errors, and its
+        lag-one AR(1) coefficient (:func:`albireo.forward.with_jitter`,
+        :func:`albireo.forward.with_ar1`). The scan keeps the noise model of the dataset
+        as given. ``None`` draws the noise the scan assumes. ``"auto"`` (default) takes
+        the value that the dataset states for its own noise, and is ``None`` for a
+        dataset that states none (see below).
+    draw_templates
+        ``"mean"`` injects the primary's (and the telluric and nebular) spectra as the
+        posterior mean of the no-companion fit, or as given. ``"posterior"`` injects a
+        new draw from that fit's conditional posterior in each trial
+        (:func:`albireo.likelihood.draw_spectra`). It cannot be combined with
+        ``primary_template`` or ``extra_templates``. The companion's template is not
+        drawn. ``"auto"`` (default) takes the dataset's statement, and is ``"mean"`` for
+        a dataset that states none or when ``primary_template`` or ``extra_templates``
+        is given.
+
+        A dataset states the trials its data call for through a
+        ``calibration_draws`` mapping of these three argument names to values. The one
+        reader that sets it is :meth:`albireo.gaia_dr4.GaiaDR4Source.dataset`
+        (:class:`albireo.gaia_dr4.GaiaDR4Dataset`): the noise measured on Gaia DR4 RVS
+        spectra, relative to the errors the dataset holds, and posterior templates,
+        the combination that gave a null of the right size on SB1 control sources
+        (``docs/benchmarks.md``). On any other dataset the defaults draw the trials the
+        scan assumes. Pass ``None``, ``None`` and ``"mean"`` for those trials on a Gaia
+        DR4 dataset.
     progress
         Optional ``callback(done, total)``, called after each trial. A full calibration
         is thousands of linear solves with no other feedback.
@@ -341,8 +587,48 @@ def detection_limit(
         raise ValueError(f"confidence must lie in (0, 1); got {confidence}")
     if n_null < 1 or n_trials < 1:
         raise ValueError("n_null and n_trials must be at least 1")
+    k2_range = np.atleast_1d(np.asarray(k2_true, dtype=np.float64))
+    if k2_range.shape not in ((1,), (2,)) or not np.all(np.isfinite(k2_range)):
+        raise ValueError("k2_true must be a finite semi-amplitude or a (low, high) pair")
+    if k2_range.size == 2 and not k2_range[0] < k2_range[1]:
+        raise ValueError(f"k2_true=(low, high) needs low < high; got {tuple(k2_range)}")
+    draw_noise_scale, draw_noise_correlation, draw_templates = _stated_draws(
+        dataset,
+        draw_noise_scale,
+        draw_noise_correlation,
+        draw_templates,
+        templates_given=primary_template is not None or extra_templates is not None,
+    )
+    if draw_templates not in ("mean", "posterior"):
+        raise ValueError(
+            f"draw_templates must be 'auto', 'mean' or 'posterior'; got {draw_templates!r}"
+        )
+    if draw_templates == "posterior" and (
+        primary_template is not None or extra_templates is not None
+    ):
+        raise ValueError(
+            "draw_templates='posterior' draws the primary's spectrum (and the telluric and "
+            "nebular ones) from the no-companion fit, so primary_template and "
+            "extra_templates cannot be given with it"
+        )
+    if draw_k1_sigma is not None and not (np.isfinite(draw_k1_sigma) and draw_k1_sigma >= 0.0):
+        raise ValueError(f"draw_k1_sigma must be finite and non-negative; got {draw_k1_sigma}")
+    if draw_noise_scale is not None and not (
+        np.isfinite(draw_noise_scale) and draw_noise_scale > 0.0
+    ):
+        raise ValueError(f"draw_noise_scale must be positive; got {draw_noise_scale}")
+    if draw_noise_correlation is not None and not -1.0 < draw_noise_correlation < 1.0:
+        raise ValueError(
+            f"draw_noise_correlation must lie in (-1, 1); got {draw_noise_correlation}"
+        )
 
     orbit, k2_grid = _check_search(orbit, k2_grid)
+    if k2_tolerance is None:
+        steps = np.diff(np.sort(k2_grid))
+        widths = [float(np.max(np.asarray(v, dtype=np.float64))) for v in lsf_sigma_v.values()]
+        k2_tolerance = max([*widths, float(steps.max()) if steps.size else 0.0])
+    elif not (np.isfinite(k2_tolerance) and k2_tolerance > 0.0):
+        raise ValueError(f"k2_tolerance must be positive; got {k2_tolerance}")
     k1_grid, k1_log_w = _k1_quadrature(k1, k1_sigma, k1_nodes)
 
     common = {
@@ -389,6 +675,9 @@ def detection_limit(
     fit = None
     if primary_template is None or (n_extra and extra_templates is None):
         fit = null_model.marginal({**orbit, "k": jnp.asarray([k1])})
+    # The posterior draws share one factorization of the fit's posterior precision.
+    posterior = fit if draw_templates == "posterior" else None
+    chol = None if posterior is None else posterior.chol
     if primary_template is None:
         primary_template = np.asarray(fit.d_hat[0])  # type: ignore[union-attr]
     primary_template = np.asarray(primary_template, dtype=np.float64)
@@ -415,26 +704,30 @@ def detection_limit(
     # Injection problem: the two-component model at the true orbit. Only its light
     # fractions change between rungs; the companion's amplitude is the ladder variable.
     d_inject = np.concatenate([primary_template[None], companion_template[None], extras], axis=0)
-    inject_at = model.problem_at({**orbit, "k": jnp.asarray([k1, float(k2_true)])})
+    inject_at = model.problem_at({**orbit, "k": jnp.asarray([k1, float(k2_range[0])])})
 
     # A non-finite template pixel that the observations sample makes the data, and the peak,
     # of every trial non-finite, the companion-free ones included (zero light times nan).
     # One outside the sampled range, such as nan padding beyond a library's coverage, never
     # reaches the data and is accepted. Each template with a non-finite value is drawn
     # alone, at positive light fractions and at the injected orbit, where every trial
-    # draws it.
+    # draws it; with an interval of K2, at both of its ends, between which the sampled
+    # pixels of the companion lie.
     names = ["primary_template", "companion_template"]
     names += [f"extra_templates[{j}] ({name})" for j, name in enumerate(extra)]
-    probe = None
+    probes: list = []
     for row, name in enumerate(names):
         n_bad = int(d_inject[row].size - np.count_nonzero(np.isfinite(d_inject[row])))
         if n_bad == 0:
             continue
-        if probe is None:
-            probe = with_light_fractions(inject_at, jnp.asarray([0.5, 0.5]))
+        if not probes:
+            ends = [inject_at]
+            if k2_range.size == 2:
+                ends.append(model.problem_at({**orbit, "k": jnp.asarray([k1, k2_range[1]])}))
+            probes = [with_light_fractions(end, jnp.asarray([0.5, 0.5])) for end in ends]
         alone = np.zeros_like(d_inject)
         alone[row] = d_inject[row]
-        if _data_not_finite(probe, alone):
+        if any(_data_not_finite(probe, alone) for probe in probes):
             raise ValueError(
                 f"{name} has {n_bad} non-finite values, and the observations sample at least "
                 "one of them at the injected orbit. A deviation spectrum is zero at the "
@@ -444,12 +737,52 @@ def detection_limit(
     total = n_null + n_trials * ell2_grid.size
     done = 0
 
-    def run(ell2: float, trial_seed: int) -> float:
-        """One trial: inject at ell2, redraw the noise, scan, return the peak D."""
+    varies = bool(draw_k1_sigma) or k2_range.size == 2
+    draws = {
+        "k1_sigma": draw_k1_sigma,
+        "noise_scale": draw_noise_scale,
+        "noise_correlation": draw_noise_correlation,
+        "templates": draw_templates,
+    }
+
+    def trial_problem(ell2: float, trial_seed: int):
+        """The problem one trial is drawn from, and its injected K2."""
+        # Both numbers are drawn whether or not they are used, from a stream of the trial
+        # seed that the noise does not use, so that each is the same with or without the
+        # other and the default trials are those of the self-consistent calibration.
+        stream = np.random.default_rng([trial_seed, 1])
+        z1, u = float(stream.standard_normal()), float(stream.uniform())
+        k1_t = float(k1) + (float(draw_k1_sigma) * z1 if draw_k1_sigma else 0.0)
+        k2_t = float(k2_range[0] + u * (k2_range[-1] - k2_range[0]))
+        base = inject_at
+        if varies:
+            base = model.problem_at({**orbit, "k": jnp.asarray([k1_t, k2_t])})
         # Stellar columns only; with_light_fractions leaves the telluric and nebular
         # columns unchanged (fraction 1, amplitude 1).
-        stellar = jnp.asarray([1.0 - ell2, ell2])
-        drawn = resimulate(with_light_fractions(inject_at, stellar), d_inject, seed=trial_seed)
+        problem = with_light_fractions(base, jnp.asarray([1.0 - ell2, ell2]))
+        if draw_noise_scale is not None:
+            problem = with_jitter(problem, float(draw_noise_scale))
+        if draw_noise_correlation is not None:
+            problem = with_ar1(problem, float(draw_noise_correlation))
+        return problem, k2_t
+
+    def trial_templates(trial_seed: int) -> np.ndarray:
+        """The spectra one trial injects."""
+        if posterior is None or chol is None:
+            return d_inject
+        z = jax.random.normal(jax.random.PRNGKey(trial_seed), (chol.num_blocks * chol.block_size,))
+        n_comp, n_pix = posterior.n_components, posterior.n_pixels
+        draw = _unpack(sample_standard(chol, z)[: n_comp * n_pix], n_comp, n_pix)
+        draw = np.asarray(draw + posterior.d_hat)
+        return np.concatenate([draw[:1], d_inject[1:2], draw[1:]], axis=0)
+
+    def run(ell2: float, trial_seed: int) -> tuple[float, float, float]:
+        """One trial: inject at ell2, redraw the noise, scan.
+
+        Returns the peak D, the trial K2 at the peak and the injected K2.
+        """
+        problem, k2_t = trial_problem(ell2, trial_seed)
+        drawn = resimulate(problem, trial_templates(trial_seed), seed=trial_seed)
         z = [g.z for g in drawn.groups]
         ll_grid, ll_null_grid = _scan_grids(
             model,
@@ -463,7 +796,11 @@ def detection_limit(
         )
         ll = _logsumexp(k1_log_w[:, None] + ll_grid, axis=0)
         ll_null = float(_logsumexp(k1_log_w + ll_null_grid, axis=0))
-        return float(np.max(2.0 * (ll - ll_null)))
+        detection = 2.0 * (ll - ll_null)
+        if not np.all(np.isfinite(detection)):
+            return float("nan"), float("nan"), k2_t
+        i = int(np.argmax(detection))
+        return float(detection[i]), float(k2_grid[i]), k2_t
 
     # One row of seeds for the null trials and one per rung, in the order of the ladder,
     # each max(n_null, n_trials) wide and drawn in row order from one stream. A rung
@@ -475,8 +812,9 @@ def detection_limit(
 
     # A trial whose scan fails stops the calibration at once (_check_peak_finite).
     null_peaks = np.empty(n_null)
+    null_k2_peaks = np.empty(n_null)
     for t in range(n_null):
-        null_peaks[t] = run(0.0, int(seeds[0, t]))
+        null_peaks[t], null_k2_peaks[t], _ = run(0.0, int(seeds[0, t]))
         _check_peak_finite(
             null_peaks[t], f"companion-free trial {t + 1} of {n_null}", int(seeds[0, t])
         )
@@ -485,9 +823,13 @@ def detection_limit(
             progress(done, total)
 
     signal_peaks = np.empty((ell2_grid.size, n_trials))
+    signal_k2_peaks = np.empty((ell2_grid.size, n_trials))
+    signal_k2_true = np.empty((ell2_grid.size, n_trials))
     for i, ell2 in enumerate(ell2_grid):
         for t in range(n_trials):
-            signal_peaks[i, t] = run(float(ell2), int(seeds[i + 1, t]))
+            signal_peaks[i, t], signal_k2_peaks[i, t], signal_k2_true[i, t] = run(
+                float(ell2), int(seeds[i + 1, t])
+            )
             _check_peak_finite(
                 signal_peaks[i, t],
                 f"injected trial {t + 1} of {n_trials} at ell2 = {ell2:.6g}",
@@ -510,8 +852,18 @@ def detection_limit(
         completeness=completeness,
         confidence=float(confidence),
         ell2_limit=ell2_limit,
-        k2_true=float(k2_true),
+        k2_true=float(k2_range[0])
+        if k2_range.size == 1
+        else (
+            float(k2_range[0]),
+            float(k2_range[1]),
+        ),
         k2_grid=k2_grid,
         k1_marginalized=k1_sigma is not None and k1_sigma > 0.0,
         limit_is_bracketed=bracketed,
+        null_k2_peaks=null_k2_peaks,
+        signal_k2_peaks=signal_k2_peaks,
+        signal_k2_true=signal_k2_true,
+        k2_tolerance=float(k2_tolerance),
+        draws=draws,
     )

@@ -5761,7 +5761,8 @@ The controls are of two kinds:
 
 The companion-free draws resimulate the posterior mean of the one-star fit through the
 dataset's own operators (`resimulate`), with three noise models: white noise at the
-published errors (the noise that `detection_limit` draws), white noise at 0.85 of them,
+published errors (the noise that `detection_limit` drew by default at the time), white
+noise at 0.85 of them,
 and DR4-like noise (0.85 of the published errors and AR(1) with a lag-one coefficient of
 0.24, the noise measured in the previous section). One further draw has no noise. The
 reference source has 30 draws per noise model and each SB1 control 20.
@@ -5811,7 +5812,9 @@ therefore does not require a component that moves against the primary.
 ### Companion-free draws and the detection limit
 
 `detection_limit` injected the companion at K₂ = 34 km/s, with 100 companion-free trials
-and 30 trials at each injected light fraction (303 s). The threshold at a false-alarm
+and 30 trials at each injected light fraction (303 s), drawn with the noise and templates
+the scan assumes (on a Gaia DR4 dataset these are no longer the defaults; see the next
+section). The threshold at a false-alarm
 probability of 1% is D = 11.77; the companion-free peaks lie from −8.40 to 11.77 with a
 median of 1.15. No rung reached 95% completeness, so no limit is set.
 
@@ -5922,9 +5925,9 @@ white noise at the published errors. (b) The nine SB1 controls without a likely 
   with the values it uses.
 - The error of the ephemeris does not change D on this source, so draws over the
   ephemeris are not needed for it.
-- The noise of `detection_limit` (white, at the published errors) is narrower than the
-  spread of D over real SB1 sources, and DR4-like noise lies above it. The threshold of
-  11.77 is exceeded by 1 of 30 DR4-like draws on the reference source.
+- The default noise of `detection_limit` at the time (white, at the published errors) is
+  narrower than the spread of D over real SB1 sources, and DR4-like noise lies above it.
+  The threshold of 11.77 is exceeded by 1 of 30 DR4-like draws on the reference source.
 - Without noise, the resimulation from the posterior mean gives D(K₂ = 2) = +17.2 when
   the models hold a static spectrum, and up to +4.3 on two of eleven SB1 controls without
   one.
@@ -5933,3 +5936,179 @@ white noise at the published errors. (b) The nine SB1 controls without a likely 
   not rest on the posterior mean; controls with moving primaries, since constant stars
   cannot test static light; a report of the interval of K₂ over which D lies near its
   maximum; and the co-moving track as a control.
+
+## Gaia DR4: the faint-companion calibration with trials that depart from the scan (2026-12-16)
+
+`detection_limit` can now draw its trials from a model other than the one the scan
+assumes, and it records the trial K₂ at which each trial peaks (`internal/design.md` D79,
+`docs/math.md` §6.2). The new options were run on the RVS epoch spectra of the previous
+section: on Gaia DR4 1826385849976147840 in seven configurations, and on 30 SB1 sources
+whose peak D is compared with companion-free draws of their own, a test of whether a null
+distribution has the size it claims. `python scripts/gaia_dr4_k2_calibration.py run`
+writes the records (about 3 hours: 75 minutes for the reference source, 147 to 289 s per
+control), `summary` prints every number below, and `figures` draws Figure 6.
+
+### Configurations and controls
+
+The scan is declared as in the previous section: light fractions 0.9 and 0.1, both stars
+with the primary's smoothness weights from the one-star fit, K₁ = 46.62 km/s and the orbit
+of that fit, trial K₂ from 2 to 120 km/s, and the published flux errors with the diagonal
+noise model. The static configuration adds a free spectrum at rest to both models, with
+the same weights. The configurations differ in how the trials are drawn and, in one, in
+the scan:
+
+| Configuration | noise of the draws | injected primary | injected K₁ [km/s] | scan |
+|---|---|---|---|---|
+| white | white, published errors | posterior mean | 46.62 | K₁ held |
+| DR4-like | 0.85 × published errors, AR(1) 0.24 | posterior mean | 46.62 | K₁ held |
+| DR4-like, posterior | as DR4-like | posterior draw per trial | 46.62 | K₁ held |
+| DR4-like, K₁ drawn | as DR4-like | posterior mean | 46.62 ± 0.98 | K₁ held |
+| DR4-like, K₁ drawn and marginalized | as DR4-like | posterior mean | 46.62 ± 0.98 | K₁ marginalized, σ = 0.98 |
+| static, DR4-like | as DR4-like | posterior mean | 46.62 | static spectrum in both models |
+| static, DR4-like, posterior | as DR4-like | posterior draw per trial | 46.62 | static spectrum in both models |
+
+The DR4-like noise is that measured in the previous section (`gaia_dr4.ERROR_SCALE`,
+`gaia_dr4.NOISE_CORRELATION`). 0.98 km/s is the standard deviation of K₁ that the spectra
+give; 46.62 ± 0.98 stands for a draw from a normal distribution in every trial, the
+companion-free ones included. On the reference source each configuration has 100 companion-free trials and 30
+trials at each of ℓ₂ = 2, 5, 8, 12 and 20%, all with the same seed. The injected K₂ is
+drawn uniformly from 10 to 34 km/s; for a primary of 3.86 M☉ the mass function allows at
+most 34.4 km/s. A trial is localized when it is detected and its peak lies within
+11.6 km/s of its injected K₂. This is the default tolerance, here the RVS LSF width, which
+exceeds the grid step of 2 km/s.
+
+The SB1 controls are the eleven of the previous section and nineteen more from the same
+3000 rows and cuts, with a published K₁ of at least 20 km/s in place of 37: 30 sources
+with K₁ from 21.6 to 48.0 km/s (22.3 to 50.6 fitted) and P from 5.22 to 30.17 d. Each is
+fitted and scanned like the reference source, in the plain and the static configuration,
+and drawn 20 times without a companion in the white, DR4-like, DR4-like posterior and the
+two static configurations, with one seed per source shared by its configurations. The
+p-value of a control is (1 + the number of draws at or above its peak D)/21. If the draws
+have the distribution of D on companion-free data, it takes each of the values 1/21 to
+21/21 with probability 1/21. The two controls that the previous section found probably
+hold a companion are left out by the same rule (a peak more than 10 above every DR4-like
+draw), which leaves 28.
+
+### The reference source
+
+| Configuration | 1% threshold | median companion-free peak | companion-free peaks at K₂ = 2 | detected at ℓ₂ = 12% | detected at 20% | localized at 20% | limit | time [s] |
+|---|---|---|---|---|---|---|---|---|
+| white | 11.77 | 1.15 | 97 | 20 | 30 | 8 | 18.8% | 292 |
+| DR4-like | 17.59 | 4.98 | 79 | 15 | 30 | 9 | 19.2% | 290 |
+| DR4-like, posterior | 14.16 | 1.60 | 80 | 18 | 30 | 7 | 19.0% | 281 |
+| DR4-like, K₁ drawn | 17.58 | 5.13 | 79 | 16 | 30 | 7 | 19.1% | 289 |
+| DR4-like, K₁ drawn and marginalized | 17.70 | 5.06 | 80 | 10 | 28 | 8 | none | 1991 |
+| static, DR4-like | 20.59 | 11.34 | 36 | 2 | 4 | 0 | none | 662 |
+| static, DR4-like, posterior | 17.09 | 7.82 | 30 | 4 | 11 | 1 | none | 667 |
+
+Counts are of 100 companion-free and 30 injected trials. With 100 trials the 1% threshold
+is the largest companion-free peak, and a trial is detected when its peak exceeds it. The
+limit is interpolated between the rungs at 12 and 20%. No trial is detected at 2%.
+
+The white configuration draws the companion-free trials of the previous section draw for
+draw: its 100 peaks and its threshold of 11.77 are identical to that record. With K₂ drawn
+from 10 to 34 km/s instead of fixed at 34, 20 of 30 trials are detected at ℓ₂ = 12%,
+against 26 in the previous section.
+
+The data's D = 25.0 lies above all 100 companion-free peaks in the five plain
+configurations. DR4-like noise raises the threshold from 11.77 to 17.59 and the median
+peak from 1.15 to 4.98. Posterior templates lower them again, to 14.16 and 1.60. Drawing
+K₁ with a standard deviation of 0.98 km/s changes the threshold by −0.02 and the median by
++0.15. Marginalizing K₁ in the scan leaves the companion-free peaks almost unchanged
+(threshold 17.70, median 5.06) and takes 6.9 times as long. With the same noise draws it
+detects 10 trials at ℓ₂ = 12% instead of 16 and 28 at 20% instead of 30, so it sets no
+limit.
+
+**Localization.** At ℓ₂ = 20% the plain configurations detect 28 to 30 of 30 trials and
+localize 7 to 9 of them. Over all rungs, from half (28 of 56, white draws) to 64% (32 of
+50, DR4-like draws) of the detected trials peak more than 11.6 km/s above 34 km/s, the
+largest injected K₂. The K₂ at the peak exceeds the injected K₂ by a median of
+22.8 to 35.7 km/s, and its 84th percentile lies at 90.3 to 91.9 km/s (Figure 6b). On this
+source the position of the peak of D does not measure the K₂ of a detected companion. This
+agrees with the flat D(K₂) of the data in the previous section.
+
+**A static spectrum in both models.** Companions with K₂ from 10 to 34 km/s are rarely
+detected: at ℓ₂ = 20%, 4 of 30 with the posterior mean and 11 of 30 with posterior draws,
+of which 0 and 1 are localized. All 8 detected trials of the first and 15 of the 17 of
+the second peak more than 11.6 km/s above 34 km/s. A companion moving at most 34 km/s
+about the systemic velocity, about three LSF widths, is largely taken up by the static
+spectrum. All 100 companion-free peaks drawn from the posterior mean lie above the data's
+D = 4.02, and 92 of the 100 drawn from posterior draws.
+
+### The size of the null on SB1 controls
+
+| Draws | p at the floor (1/21) | p ≤ 0.25 | p ≥ 0.75 | median p | χ² over three bins, P | peak D minus median draw, median |
+|---|---|---|---|---|---|---|
+| expected under a valid null | 1.3 | 6.7 | 8.0 | 0.52 | | |
+| white | 5 | 9 | 11 | 0.57 | 4.1, 0.13 | −0.36 |
+| DR4-like | 0 | 6 | 18 | 0.86 | 19.1, 7.1 × 10⁻⁵ | −2.09 |
+| DR4-like, posterior | 2 | 10 | 8 | 0.43 | 2.5, 0.29 | +0.86 |
+| static, DR4-like | 0 | 0 | 28 | 1.00 | 70.0, 6.3 × 10⁻¹⁶ | −6.08 |
+| static, DR4-like, posterior | 0 | 0 | 20 | 0.86 | 26.8, 1.5 × 10⁻⁶ | −2.43 |
+
+Counts are of the 28 controls without a likely companion. The three bins are p ≤ 0.25,
+0.25 < p < 0.75 and p ≥ 0.75, with probabilities 5/21, 10/21 and 6/21 under a valid null.
+
+With white draws, 5 of the 28 controls lie above all 20 draws, where 1.3 are expected; the
+probability of 5 or more is 0.010. The white null is too narrow in its upper tail, the
+part that sets a threshold, although its three bins are not rejected. With DR4-like draws
+from the posterior mean, no control lies at the floor and 18 lie at p ≥ 0.75, so that
+null is too high and a threshold from it is conservative. With posterior templates as
+well, 2 controls lie at the floor (probability of 2 or more 0.39) and the three bins hold
+10, 10 and 8. This is the only one of the five configurations that the controls do not
+reject. In the static configurations the null lies above the controls, and posterior
+templates reduce the median offset from −6.08 to −2.43 without removing it.
+
+The controls at the floor are 2062263181791235456, 2213468368739513344,
+2026563070028983424, 2919613356444037376 and 529815311528247552 with white draws, and
+2919613356444037376 and 529815311528247552 with DR4-like posterior draws. A faint
+companion in a control lowers its p-value in every configuration, so the test cannot
+separate false alarms from companions among the controls, and the counts at the floor
+are upper limits on the false alarms. Twenty draws per control resolve p-values of 1/21:
+the test reaches the level of a 5% threshold, not the 1% of the reference source's
+calibration.
+
+[![Figure 6](reports/gaia-dr4/figures/fig08-k2-calibration-light.png#gh-light-mode-only)](reports/gaia-dr4/figures/fig08-k2-calibration-light.png)
+[![Figure 6](reports/gaia-dr4/figures/fig08-k2-calibration-dark.png#gh-dark-mode-only)](reports/gaia-dr4/figures/fig08-k2-calibration-dark.png)
+
+*Figure 6.* (a) The fraction of 30 injected trials detected (circles, solid) and detected
+and localized (squares, dashed) against the injected light fraction on Gaia DR4
+1826385849976147840, with K₂ drawn from 10 to 34 km/s: white draws at the published
+errors (gray), DR4-like draws (blue), and DR4-like posterior draws with a static spectrum
+in both models (orange). The error bars are 95% Clopper-Pearson intervals of the detected
+fraction, and the dotted line marks 95%. (b) The trial K₂ at the peak of D against the
+injected K₂ for the detected trials of the DR4-like configuration at ℓ₂ = 12% (gray) and
+20% (blue). The shaded band is the localization tolerance, ±11.6 km/s. (c) The cumulative
+distribution of the p-values of the 28 SB1 controls without a likely companion, each
+among 20 companion-free draws of its own, in four configurations. The dotted diagonal is
+the distribution under a valid null.
+
+### Conclusions
+
+- With every option off, the calibration is unchanged: the white companion-free trials of
+  the reference source are those of the previous section, draw for draw.
+- On Gaia DR4 RVS spectra, white draws at the published errors give a null that is too
+  narrow in its upper tail (5 of 28 SB1 controls above all 20 draws, 1.3 expected), and
+  DR4-like draws from the posterior mean give one that is too high (18 of 28 at
+  p ≥ 0.75, 8.0 expected). DR4-like draws with posterior templates
+  (`draw_noise_scale=gaia_dr4.ERROR_SCALE`,
+  `draw_noise_correlation=gaia_dr4.NOISE_CORRELATION`, `draw_templates="posterior"`) are
+  not rejected by the controls. With them the 1% threshold on the reference source is
+  14.16, and D = 25.0 exceeds all 100 companion-free peaks. These are the defaults of
+  `detection_limit` on a dataset from `GaiaDR4Source.dataset()` since the change recorded
+  in `internal/design.md` D79.
+- The posterior mean, injected as the primary, raises the null on these spectra: the
+  median companion-free peak of the reference source is higher by 3.4 than with posterior
+  draws, and by 3.5 with a static spectrum, and over the controls the median offset of the
+  data from their draws changes by 2.96.
+- An error of K₁ at the level that the spectra allow (0.98 km/s) does not move the null on
+  this source. Marginalizing K₁ takes 6.9 times as long and does not change the threshold.
+- Detection is not localization. At 20% of the light the plain configurations detect 28
+  to 30 of 30 injected companions and localize 7 to 9, and 50 to 64% of the detected
+  trials peak more than one LSF width above any injected K₂. The position of the
+  peak of D is not an estimate of K₂ on these spectra.
+- A static spectrum in both models takes up most of a companion with K₂ up to 34 km/s: at
+  most 11 of 30 are detected at 20% of the light. The static configuration cannot test the
+  reference source for such a companion, and its null lies above the controls even with
+  posterior templates. The D = 4.0 of the previous section is neither a detection nor a
+  limit.

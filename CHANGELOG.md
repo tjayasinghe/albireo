@@ -33,6 +33,29 @@ This file records what changed. The reasons are recorded elsewhere:
 
 ### Added
 
+- **Localization, binomial intervals and trials that depart from the scan in
+  `detection_limit`.** Every trial now records the trial K2 at its peak
+  (`DetectionLimit.null_k2_peaks`, `signal_k2_peaks`, `signal_k2_true`), and
+  `DetectionLimit.localization` counts the injected trials that are detected and peak
+  within `k2_tolerance` of the injected K2 (default: the larger of the largest step of the
+  K2 grid and the largest LSF width), reported beside the completeness, since a peak at
+  the wrong semi-amplitude detects something other than the injected companion.
+  `completeness_interval()`, `localization_interval()` and `false_alarm_interval()` give
+  two-sided Clopper-Pearson intervals from the stored trials. Four options draw the trials
+  from a model other than the scan's, which is unchanged: `k2_true=(low, high)` draws
+  each injected K2 uniformly from an interval, so that companions fall between the trial
+  values; `draw_k1_sigma` draws the injected K1 about the assumed value in every trial,
+  the companion-free ones included; `draw_noise_scale` and `draw_noise_correlation` give
+  the drawn noise its own standard deviation relative to the dataset's errors and its own
+  AR(1) coefficient; and `draw_templates="posterior"` injects a draw from the conditional
+  posterior of the no-companion fit in each trial instead of its posterior mean. Each
+  departure draws from a stream of the trial's seed that the others do not use, and with
+  all of them off the trials are those of the earlier calibration, draw for draw (the
+  null and injected peaks of the test fixture and of the Gaia DR4 record are identical).
+  `summary()` adds the detected and localized counts at the quoted rung and names the
+  departures. No action is required. The method is in `docs/math.md` §6.2, the
+  decisions in `internal/design.md` D79, and the measurement on Gaia DR4 spectra in
+  `docs/benchmarks.md`.
 - **Per-epoch chi-square curves against velocity (experimental).**
   `velocity_curves(dataset, template, velocity)` (`albireo.curves`) evaluates, at every
   epoch, the chi-square of the one-template fit of `todcor` on a shared axis of trial
@@ -48,6 +71,17 @@ This file records what changed. The reasons are recorded elsewhere:
   because a curve is a diagonal chi-square (with `ERROR_SCALE` the curves would be 1.38
   times too steep). The decisions are in `internal/design.md` D78 and the interface in
   `docs/api/curves.md`.
+- **A calibration of the faint-companion scan on Gaia DR4 spectra with trials that depart
+  from it.** `scripts/gaia_dr4_k2_calibration.py` runs `detection_limit` with the new
+  options on Gaia DR4 1826385849976147840 in seven configurations, and draws
+  companion-free trials for 30 SB1 control sources, whose own peak D tests the size of
+  each null. On the 28 controls without a likely companion, white draws at the published
+  errors leave too many controls above every draw (5 of 28, 1.3 expected), DR4-like noise
+  on the posterior-mean templates gives a null that is too high, and DR4-like noise with
+  posterior templates is not rejected. On the reference source, companions injected at
+  20% of the light are detected in 28 to 30 of 30 trials but peak within 11.6 km/s of
+  their K2 in 7 to 9, and with a static spectrum in both models at most 11 of 30 are
+  detected. The record and its figure are in `docs/benchmarks.md`.
 - **A test of the faint-companion scan on Gaia DR4 spectra.**
   `scripts/gaia_dr4_k2_scan.py` runs `k2_scan` and `detection_limit` on the RVS epoch
   spectra of the single-lined source Gaia DR4 1826385849976147840 (P = 164 d, mass
@@ -714,6 +748,23 @@ This file records what changed. The reasons are recorded elsewhere:
 
 ### Changed
 
+- **On a Gaia DR4 dataset, `detection_limit` draws its trials with the measured DR4 noise
+  and posterior templates by default.** `GaiaDR4Source.dataset()` returns a
+  `GaiaDR4Dataset`, a `Dataset` that records the factor applied to the published errors
+  (`error_scale`) and states the trials a calibration of these spectra calls for
+  (`calibration_draws`): noise of `ERROR_SCALE` times the published errors, expressed
+  relative to the errors the dataset holds, with the lag-one correlation
+  `NOISE_CORRELATION`, and primary templates drawn from the posterior of the no-companion
+  fit. The defaults of `draw_noise_scale`, `draw_noise_correlation` and `draw_templates`
+  are now `"auto"`, which takes that statement; on any other dataset they are the trials
+  the scan assumes, as before. On 28 SB1 control sources this combination was the one
+  tried whose companion-free draws had the spread of D on the real spectra, and on the
+  reference source of that study it raises the 1% threshold from 11.77 to 14.16
+  (`docs/benchmarks.md`). Action: for the earlier trials on a Gaia DR4 dataset, pass
+  `draw_noise_scale=None, draw_noise_correlation=None, draw_templates="mean"`;
+  `scripts/gaia_dr4_k2_scan.py` and `scripts/gaia_dr4_k2_calibration.py` pass their
+  trials explicitly and reproduce their records. A dataset rebuilt from the epochs of a
+  `GaiaDR4Dataset` is a plain `Dataset` and states nothing.
 - **Compilation, memory and wall-clock time.** On the packaged example with the quickstart
   declaration, a first `Disentangler.fit()` compiles 99 programs instead of 685 and takes
   62.6 s instead of 79.6 s, `Fit.laplace_check()` compiles 18 instead of 516 and takes

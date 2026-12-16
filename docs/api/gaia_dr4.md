@@ -163,6 +163,23 @@ to the spectra of stars too faint for a velocity per transit. The epochs are lab
 the method keeps the published errors (`error_scale=1.0`) for the reason given under *The
 noise* above.
 
+## Calibrating a companion search
+
+`dataset()` returns a `GaiaDR4Dataset`, a `Dataset` that also records the factor applied to
+the published errors. Through it `detection_limit`, and `Disentangler.detection_limit`,
+draws its companion-free and injected trials with the noise measured on DR4 spectra,
+`ERROR_SCALE` times the published errors with the lag-one correlation `NOISE_CORRELATION`,
+and with the primary's spectrum drawn in each trial from the posterior of the no-companion
+fit (`GaiaDR4Dataset.calibration_draws`). The K₂ scan evaluates the diagonal noise model
+only, so its dataset keeps the published errors (`dataset(error_scale=1.0)`), and the
+drawn noise is then 0.85 of them. On 28 SB1 control sources, white draws at the published
+errors left 5 controls above all 20 of their draws where 1.3 are expected, and DR4-like
+noise about the posterior-mean templates gave a null that was too high; the default
+combination was the only one tried that the controls did not reject
+([benchmarks](../benchmarks.md)). `draw_noise_scale=None, draw_noise_correlation=None,
+draw_templates="mean"` draws the trials the scan assumes instead. A dataset rebuilt from
+the epochs is a plain `Dataset` and draws those.
+
 ## Validation
 
 Fourteen double-lined sources were disentangled with the orbit declared from their NSS

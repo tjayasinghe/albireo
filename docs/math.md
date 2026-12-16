@@ -1139,9 +1139,53 @@ quantile does not have that property and errs in the anti-conservative direction
 below $`1/(N+1)`$ is reported, because with finitely many trials an absence of comparable null
 values is evidence for a small rate rather than for a zero rate.
 
-The procedure does not check the model. The null trials are drawn at the same $`K_1`$,
-orbit and light fractions the scan assumes, so the threshold is self-consistent with those
-assumptions and insensitive to their being wrong. The procedure is therefore used with §6.1.
+The procedure does not check the model. By default the trials are drawn at the $`K_1`$,
+orbit, light fractions, noise model and templates the scan assumes, so the threshold is
+self-consistent with those assumptions and insensitive to their being wrong. The procedure
+is therefore used with §6.1.
+
+Four options draw the trials from a model other than the one the scan assumes, while the
+scan itself is unchanged (`calibrate.detection_limit`, `draw_*` and `k2_true`):
+
+* the injected $`K_2`$ is drawn uniformly from an interval, so that a companion falls
+  between the trial values of the scan as a real companion does;
+* the injected $`K_1`$ is drawn from $`\mathcal N(K_1, \sigma_{\rm draw}^2)`$ in every
+  trial, the companion-free ones included, so that the threshold includes the peaks that an
+  error of $`K_1`$ produces;
+* the noise is drawn with the standard deviation $`\alpha W_j^{-1/2}`$ and a lag-one AR(1)
+  coefficient $`\phi`$ of its own (§1.4, §1.4a), for data whose quoted errors are wrong or
+  whose noise is correlated, while the scan keeps $`W_j`$;
+* the injected primary (and telluric and nebular) spectra are drawn in each trial from the
+  conditional posterior of the no-companion fit, $`d \sim \mathcal N(\hat d, \Sigma)`$
+  (§3.3), instead of being set to $`\hat d`$.
+
+The last concerns a property of the bootstrap itself. $`\hat d`$ is the posterior mean,
+shrunk toward the prior, so data drawn from it hold less structure than the observed data
+at the scales the prior penalizes, and a model with one more free component can recover
+part of what the shrinkage removed. Under the model, the spectrum of the star given the
+data is distributed as the posterior, so data drawn from a posterior draw are replicate
+observations of the same star (a posterior predictive draw). Whether this removes a
+particular offset is measured, not assumed (`docs/benchmarks.md`, Gaia DR4).
+
+A dataset can state the trials its data call for (`calibration_draws`), and the defaults
+of these options then follow it. A Gaia DR4 dataset (`gaia_dr4.GaiaDR4Dataset`) calls for
+the noise measured on DR4 spectra and posterior templates, the one combination tried that
+gave a null of the right size on SB1 control sources; on any other dataset the defaults
+draw the trials the scan assumes.
+
+Every trial also records the trial $`K_2`$ at its maximum, $`\hat K_2`$. An injected trial
+is localized when it is detected and $`|\hat K_2 - K_2^{\rm inj}| \le \Delta`$, with
+$`\Delta`$ fixed before the trials are run. The default is the larger of the largest step of
+the $`K_2`$ grid and the largest LSF width; since the companion's velocity is
+$`-K_2 f(t)`$ with $`|f| \le 1 + e`$, an error $`\Delta`$ moves its lines by at most about
+one LSF width. Detection and localization are reported separately, because a peak at the
+wrong semi-amplitude detects something other than the companion that was injected.
+Completeness and localization are binomial counts over the trials of a rung, at a given
+threshold, and are reported with two-sided Clopper-Pearson intervals; the uncertainty of
+the threshold itself, estimated from $`N`$ companion-free trials, is not included. The
+false-alarm probability of a value $`D`$ has the interval of the count of companion-free
+peaks at or above it. With no such peak its upper end at level $`\gamma`$ is
+$`1 - ((1-\gamma)/2)^{1/N}`$, about $`3.7/N`$ at 95%.
 
 Implementation notes (`albireo.scan.k2_scan`): the no-companion model is the
 single-component fit with $`\ell_1 = 1`$ and the primary's prior, and the companion's light

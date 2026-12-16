@@ -27,7 +27,8 @@ The reference source is scanned with:
 - a static free component in both models (``k2_scan(nebular=True)``);
 - companion-free resimulations through the dataset's own operators
   (``albireo.resimulate`` of the one-component fit) with three noise models: white noise at
-  the published errors (the noise ``detection_limit`` draws), white noise at 0.85 of them,
+  the published errors (the noise that ``detection_limit`` drew by default on 2026-12-16),
+  white noise at 0.85 of them,
   and the noise measured on DR4 spectra (0.85 of the published errors, AR(1) with a
   lag-one coefficient of 0.24; ``gaia_dr4.ERROR_SCALE``, ``gaia_dr4.NOISE_CORRELATION``),
   and once without noise;
@@ -537,12 +538,18 @@ def run_limit(force: bool) -> None:
     source = ab.fetch_gaia_dr4(REFERENCE)
     dataset = source.dataset(error_scale=1.0)
     fit = json.loads((CACHE / "reference.json").read_text(encoding="utf-8"))["fit"]
+    # The trials the scan assumes: white noise at the published errors and the posterior
+    # mean as the injected primary, the defaults of detection_limit when this study was
+    # run. A Gaia DR4 dataset now calls for other trials by default (D79).
     limit = declaration(dataset, fit).detection_limit(
         k2_true=K2_INJECT,
         ell2_grid=np.asarray(ELL2_LADDER),
         n_null=100,
         n_trials=30,
         seed=1,
+        draw_noise_scale=None,
+        draw_noise_correlation=None,
+        draw_templates="mean",
     )
     record = {
         name: np.asarray(getattr(limit, name)).tolist()
@@ -901,6 +908,36 @@ THEMES = {  # as in scripts/build_gaia_dr4_figures.py
 }
 
 
+def style(theme: dict) -> dict:
+    """Matplotlib settings of one theme (as in ``scripts/build_gaia_dr4_figures.py``)."""
+    return {
+        "figure.facecolor": theme["surface"],
+        "axes.facecolor": theme["surface"],
+        "savefig.facecolor": theme["surface"],
+        "axes.edgecolor": theme["grid"],
+        "axes.labelcolor": theme["muted"],
+        "axes.titlecolor": theme["ink"],
+        "text.color": theme["ink"],
+        "xtick.color": theme["muted"],
+        "ytick.color": theme["muted"],
+        "grid.color": theme["grid"],
+        "axes.grid": True,
+        "grid.linewidth": 0.6,
+        "axes.spines.top": False,
+        "axes.spines.right": False,
+        "axes.titlesize": 9.5,
+        "axes.titleweight": "bold",
+        "axes.titlelocation": "left",
+        "axes.labelsize": 9,
+        "xtick.labelsize": 8,
+        "ytick.labelsize": 8,
+        "legend.fontsize": 8,
+        "legend.frameon": False,
+        "font.size": 9,
+        "font.family": "DejaVu Sans",
+    }
+
+
 def figure(reference, limit, sb1, theme):
     import matplotlib.pyplot as plt
 
@@ -1013,33 +1050,7 @@ def command_figures(args) -> None:
     reference, limit, sb1, _ = _load()
     OUT.mkdir(parents=True, exist_ok=True)
     for mode, theme in THEMES.items():
-        style = {
-            "figure.facecolor": theme["surface"],
-            "axes.facecolor": theme["surface"],
-            "savefig.facecolor": theme["surface"],
-            "axes.edgecolor": theme["grid"],
-            "axes.labelcolor": theme["muted"],
-            "axes.titlecolor": theme["ink"],
-            "text.color": theme["ink"],
-            "xtick.color": theme["muted"],
-            "ytick.color": theme["muted"],
-            "grid.color": theme["grid"],
-            "axes.grid": True,
-            "grid.linewidth": 0.6,
-            "axes.spines.top": False,
-            "axes.spines.right": False,
-            "axes.titlesize": 9.5,
-            "axes.titleweight": "bold",
-            "axes.titlelocation": "left",
-            "axes.labelsize": 9,
-            "xtick.labelsize": 8,
-            "ytick.labelsize": 8,
-            "legend.fontsize": 8,
-            "legend.frameon": False,
-            "font.size": 9,
-            "font.family": "DejaVu Sans",
-        }
-        with plt.rc_context(style):
+        with plt.rc_context(style(theme)):
             fig = figure(reference, limit, sb1, theme)
             path = OUT / f"fig07-k2-scan-{mode}.png"
             fig.savefig(path, dpi=150)

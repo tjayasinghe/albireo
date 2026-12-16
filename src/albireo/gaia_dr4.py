@@ -84,6 +84,7 @@ __all__ = [
     "TIME_ORIGIN_JD",
     "DoubleLinedVelocities",
     "EpochSpectra",
+    "GaiaDR4Dataset",
     "GaiaDR4Source",
     "NSSOrbit",
     "datalink_tables",
@@ -1340,6 +1341,52 @@ about 4 per cent, whereas with 0.85 they would be 12-18 per cent too small.
 :meth:`GaiaDR4Source.disentangler` and the pipeline choose the factor accordingly."""
 
 
+@dataclasses.dataclass(frozen=True, eq=False)
+class GaiaDR4Dataset(Dataset):
+    """The :class:`~albireo.Dataset` that :meth:`GaiaDR4Source.dataset` returns.
+
+    It is a :class:`~albireo.Dataset` in every respect and records, in addition, the factor
+    that was applied to the published ``flux_error``, so that the noise of the spectra is
+    known relative to the errors it holds. From that it states the trials that a calibration
+    of a companion search on these spectra calls for (:attr:`calibration_draws`). A dataset
+    rebuilt from its epochs (``Dataset(dataset.epochs)``) is a plain
+    :class:`~albireo.Dataset` and states none.
+
+    Parameters
+    ----------
+    epochs, frame
+        As in :class:`~albireo.Dataset`.
+    error_scale
+        The factor applied to every published ``flux_error``.
+    """
+
+    error_scale: float = 1.0
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if not (math.isfinite(self.error_scale) and self.error_scale > 0.0):
+            raise ValueError(f"error_scale must be positive; got {self.error_scale}")
+
+    @property
+    def calibration_draws(self) -> dict[str, Any]:
+        """The trials a calibration of these spectra calls for.
+
+        The noise measured on DR4 epoch spectra, :data:`ERROR_SCALE` times the published
+        errors with the lag-one correlation :data:`NOISE_CORRELATION`, expressed relative to
+        the errors this dataset holds, and primary templates drawn from the posterior of
+        the no-companion fit. On 28 SB1 control sources this was the one combination of
+        those tried whose companion-free draws had the spread of the detection statistic on
+        the real spectra (``docs/benchmarks.md``, ``internal/design.md`` D79).
+        :func:`albireo.detection_limit` takes these values for the arguments left at
+        ``"auto"``.
+        """
+        return {
+            "draw_noise_scale": ERROR_SCALE / self.error_scale,
+            "draw_noise_correlation": NOISE_CORRELATION,
+            "draw_templates": "posterior",
+        }
+
+
 def default_lsf_sigma_kms() -> float:
     """The Gaussian line-spread width to declare for DR4 epoch spectra, in km/s.
 
@@ -1422,7 +1469,7 @@ class GaiaDR4Source:
         transits: Sequence[int] | None = None,
         region: tuple[float, float] | None = None,
         mask: Sequence[tuple[float, float]] = (),
-    ) -> Dataset:
+    ) -> GaiaDR4Dataset:
         """The epoch spectra as an albireo :class:`~albireo.Dataset`.
 
         Each kept transit becomes one :class:`~albireo.EpochData` on the published grid
@@ -1459,6 +1506,14 @@ class GaiaDR4Source:
         mask
             ``(lo, hi)`` ranges in vacuum Angstrom given zero weight (for instance an
             interstellar band or an emission line).
+
+        Returns
+        -------
+        GaiaDR4Dataset
+            A :class:`~albireo.Dataset` that records ``error_scale``. Through it a
+            calibration of a companion search (:func:`albireo.detection_limit`) draws its
+            trials with the measured DR4 noise and posterior templates by default
+            (:attr:`GaiaDR4Dataset.calibration_draws`).
 
         Raises
         ------
@@ -1530,7 +1585,7 @@ class GaiaDR4Source:
                 f"no epoch spectrum of Gaia DR4 {self.source_id} passes the criteria; the "
                 f"reasons were {kept}{selected}"
             )
-        return Dataset(epochs, frame="barycentric")
+        return GaiaDR4Dataset(tuple(epochs), frame="barycentric", error_scale=error_scale)
 
     def kept_transits(self, *, contaminated: bool = False, min_ccds: int = 1) -> np.ndarray:
         """The ``transit_id`` of every transit :meth:`dataset` keeps with these criteria."""

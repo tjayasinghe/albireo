@@ -219,7 +219,16 @@ Two steps address this, both in
   confidence".
 
 A calibrated threshold and a marginalized $`K_1`$ serve different purposes, and neither replaces
-the other. The null trials are drawn under whatever $`K_1`$ the scan assumes, so the calibration
-is insensitive to an error in that assumption.
+the other. By default the null trials are drawn under whatever $`K_1`$ the scan assumes, so the
+calibration is insensitive to an error in that assumption. `detection_limit(draw_k1_sigma=...)`
+draws the injected $`K_1`$ about the assumed value in every trial, and `draw_noise_scale`,
+`draw_noise_correlation` and `draw_templates="posterior"` draw the trials with noise and spectra
+other than the scan assumes, so that the threshold includes those errors
+([math §6.2](../math.md)). On a dataset from `GaiaDR4Source.dataset()` the last three
+default to the noise measured on DR4 spectra and posterior templates
+([Gaia DR4](../api/gaia_dr4.md)). Each trial also records where its peak falls:
+`DetectionLimit.localization` counts the injected companions that are detected and found within
+`k2_tolerance` of their true $`K_2`$, which at faint light fractions can be far fewer than those
+detected, and `completeness_interval()` gives the binomial uncertainty of each rung.
 
 Previously: [disentangle an SB2 end to end](sb2-end-to-end.md).

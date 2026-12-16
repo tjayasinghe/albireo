@@ -13,6 +13,11 @@ Three layers are tested, in the order in which they depend on each other.
 3. **The statistic.** A null distribution that a real detection far exceeds, a
    completeness curve that rises with the injected light fraction, and a false-alarm
    probability that is never finer than the trial count resolves.
+4. **Trials that depart from the scan.** Every trial records where it peaked, so that
+   detection and localization are reported separately, with exact binomial intervals.
+   Injected semi-amplitudes between the trial values, an error of ``K_1``, noise other
+   than the scan assumes and templates drawn from the posterior change the trials and
+   nothing else, and with all of them off the trials are the default ones.
 """
 
 import time
@@ -730,7 +735,258 @@ def test_a_ladder_that_never_straddles_the_crossing_is_flagged():
     assert "Extend ell2_grid downward" in text
 
 
-# -- 5. the speedup from vectorization ---------------------------------------
+# -- 5. localization, intervals and trials that depart from the scan ---------------
+
+
+def _small(**changes):
+    """Arguments of a small calibration on the SB1 fixture, with ``changes`` applied."""
+    kwargs = dict(
+        orbit=_orbit(),
+        k1=K1,
+        k2_true=K2_TRUE,
+        k2_grid=K2_GRID,
+        light_fractions=ELL,
+        lsf_sigma_v=LSF,
+        prior=PRIOR,
+        v_rel_max_kms=V_REL_MAX,
+        ell2_grid=np.array([0.01, 0.04]),
+        n_null=8,
+        n_trials=6,
+        false_alarm=0.2,
+        seed=11,
+    )
+    return {**kwargs, **changes}
+
+
+@pytest.fixture(scope="module")
+def small(sb1):
+    """The small calibration with every departure off, the reference for this section."""
+    return ab.detection_limit(GRID, sb1[0], **_small())
+
+
+def test_every_trial_records_where_it_peaked(limit):
+    assert limit.null_k2_peaks.shape == (24,)
+    assert limit.signal_k2_peaks.shape == limit.signal_k2_true.shape == (4, 12)
+    assert np.all(np.isin(limit.null_k2_peaks, K2_GRID))
+    assert np.all(np.isin(limit.signal_k2_peaks, K2_GRID))
+    assert np.all(limit.signal_k2_true == K2_TRUE)
+    # Default tolerance: the larger of the grid step (6 km/s) and the LSF width (7 km/s).
+    assert limit.k2_tolerance == pytest.approx(7.0)
+    assert limit.draws == {
+        "k1_sigma": None,
+        "noise_scale": None,
+        "noise_correlation": None,
+        "templates": "mean",
+    }
+
+
+def test_localization_is_a_part_of_detection(limit):
+    """A trial is localized only if it is detected and peaks near the injected K2.
+
+    On this fixture the two differ at the limit: at ell2 = 1% every injected trial
+    exceeds the threshold but few peak within 7 km/s of K2 = 38 km/s, so a limit quoted
+    from detection alone would not say where the companion is.
+    """
+    assert np.all(limit.localized <= limit.detected)
+    assert np.all(limit.localization <= limit.completeness)
+    np.testing.assert_array_equal(limit.detected, limit.signal_peaks > limit.threshold)
+    assert limit.localization[-1] == 1.0
+    i = int(np.nonzero(limit.ell2_grid == 0.01)[0][0])
+    assert limit.completeness[i] == 1.0
+    assert limit.localization[i] < 0.5
+
+
+def test_binomial_intervals_are_clopper_pearson(limit):
+    from scipy.stats import binomtest
+
+    from albireo.calibrate import _binomial_interval
+
+    for k in (0, 3, 7, 12):
+        exact = binomtest(k, 12).proportion_ci(confidence_level=0.9, method="exact")
+        lo, hi = _binomial_interval(np.asarray([k]), 12, 0.9)[0]
+        assert lo == pytest.approx(exact.low, abs=1e-12)
+        assert hi == pytest.approx(exact.high, abs=1e-12)
+    interval = limit.completeness_interval()
+    assert interval.shape == (4, 2)
+    assert np.all(interval[:, 0] <= limit.completeness)
+    assert np.all(limit.completeness <= interval[:, 1])
+    assert np.all(limit.localization_interval()[:, 1] <= 1.0)
+    # No companion-free trial above d bounds the false-alarm probability, it does not
+    # make it zero: the upper end is 1 - 0.025**(1/24) at 95%.
+    lo, hi = limit.false_alarm_interval(limit.null_peaks.max() + 1.0)
+    assert lo == 0.0
+    assert hi == pytest.approx(1.0 - 0.025 ** (1.0 / 24.0))
+    with pytest.raises(ValueError, match="level must lie"):
+        limit.completeness_interval(level=1.0)
+
+
+def test_summary_reports_localization_and_departures(limit, sb1):
+    text = limit.summary()
+    assert "injected trials were detected (95% interval" in text
+    assert "peaked within 7.0 km/s of the injected K_2" in text
+    assert "depart from the scan" not in text
+    departed = ab.detection_limit(
+        GRID,
+        sb1[0],
+        **_small(
+            ell2_grid=np.array([0.04]),
+            n_null=2,
+            n_trials=2,
+            draw_noise_scale=0.85,
+            draw_noise_correlation=0.24,
+            draw_templates="posterior",
+        ),
+    )
+    text = departed.summary()
+    assert (
+        "The trials depart from the scan's assumptions: noise 0.85 times the dataset's "
+        "errors, an AR(1) noise coefficient of 0.24 and templates drawn from the posterior "
+        "of the no-companion fit."
+    ) in text
+
+
+def test_an_interval_of_k2_places_companions_between_the_trial_values(small, sb1):
+    ranged = ab.detection_limit(GRID, sb1[0], **_small(k2_true=(17.0, 53.0)))
+    assert ranged.k2_true == (17.0, 53.0)
+    assert np.all((ranged.signal_k2_true >= 17.0) & (ranged.signal_k2_true <= 53.0))
+    assert not np.any(np.isin(ranged.signal_k2_true, K2_GRID))
+    assert "K_2 drawn uniformly from 17.0 to 53.0 km/s" in ranged.summary()
+    # The noise of every trial is that of the default calibration: the companion-free
+    # trials are the same, draw for draw, and only the injected K2 moves.
+    np.testing.assert_array_equal(ranged.null_peaks, small.null_peaks)
+    again = ab.detection_limit(GRID, sb1[0], **_small(k2_true=(17.0, 53.0)))
+    np.testing.assert_array_equal(again.signal_k2_true, ranged.signal_k2_true)
+    np.testing.assert_array_equal(again.signal_peaks, ranged.signal_peaks)
+
+
+def test_neutral_departures_reproduce_the_default_trials(small, sb1):
+    """Noise at the dataset's errors without correlation is the scan's own noise model."""
+    neutral = ab.detection_limit(
+        GRID,
+        sb1[0],
+        **_small(draw_noise_scale=1.0, draw_noise_correlation=0.0, draw_k1_sigma=0.0),
+    )
+    np.testing.assert_array_equal(neutral.null_peaks, small.null_peaks)
+    np.testing.assert_array_equal(neutral.signal_peaks, small.signal_peaks)
+
+
+def test_an_error_of_k1_in_the_trials_raises_the_null(small, sb1):
+    """A K1 1 km/s off (8%) leaves primary signal that the companion's spectrum absorbs.
+
+    The scan with a fixed K1 is calibrated by trials at that K1 only, so its threshold
+    does not include these peaks. Drawing K1 in the trials does.
+    """
+    scattered = ab.detection_limit(GRID, sb1[0], **_small(draw_k1_sigma=1.0))
+    assert np.median(scattered.null_peaks) > small.null_peaks.max()
+    assert scattered.threshold > small.threshold
+    assert scattered.draws["k1_sigma"] == 1.0
+
+
+def test_noise_larger_than_assumed_raises_the_null(small, sb1):
+    louder = ab.detection_limit(GRID, sb1[0], **_small(draw_noise_scale=1.2))
+    assert np.median(louder.null_peaks) > small.null_peaks.max()
+
+
+def test_posterior_templates_change_the_injected_spectra_per_trial(small, sb1, monkeypatch):
+    import albireo.calibrate as calibrate
+
+    injected = []
+    real = calibrate.resimulate
+
+    def spy(problem, d_stack, *, seed):
+        injected.append(np.asarray(d_stack))
+        return real(problem, d_stack, seed=seed)
+
+    monkeypatch.setattr(calibrate, "resimulate", spy)
+    drawn = ab.detection_limit(
+        GRID,
+        sb1[0],
+        **_small(ell2_grid=np.array([0.04]), n_null=3, n_trials=2, draw_templates="posterior"),
+    )
+    assert np.all(np.isfinite(drawn.null_peaks))
+    primaries = np.stack([d[0] for d in injected])
+    # A new primary in each trial, about the same mean; the companion's template is the
+    # posterior mean and does not change.
+    assert not np.allclose(primaries[0], primaries[1])
+    np.testing.assert_array_equal(injected[3][1], injected[4][1])
+    spread = np.std(primaries, axis=0).mean()
+    assert 0.0 < spread < 0.5 * np.std(primaries.mean(axis=0))
+
+
+def test_departures_reject_malformed_input(sb1):
+    ds = sb1[0]
+    one = _small(ell2_grid=np.array([0.04]), n_null=1, n_trials=1)
+    for change, message in [
+        ({"k2_true": (40.0, 20.0)}, "needs low < high"),
+        ({"k2_true": (10.0, 20.0, 30.0)}, "k2_true must be"),
+        ({"k2_true": np.nan}, "k2_true must be"),
+        ({"k2_tolerance": 0.0}, "k2_tolerance must be positive"),
+        ({"draw_k1_sigma": -1.0}, "draw_k1_sigma must be"),
+        ({"draw_noise_scale": 0.0}, "draw_noise_scale must be positive"),
+        ({"draw_noise_correlation": 1.0}, "draw_noise_correlation must lie"),
+        ({"draw_templates": "prior"}, "draw_templates must be"),
+        ({"draw_noise_scale": "dataset"}, "draw_noise_scale must be a number"),
+        (
+            {"draw_templates": "posterior", "primary_template": np.zeros(GRID.n)},
+            "cannot be given with it",
+        ),
+    ]:
+        with pytest.raises(ValueError, match=message):
+            ab.detection_limit(GRID, ds, **{**one, **change})
+
+
+def test_a_dataset_states_the_trials_its_data_call_for(small, sb1):
+    """A Gaia DR4 dataset calls for the measured DR4 noise and posterior templates.
+
+    The defaults ``"auto"`` take the dataset's statement, so the trials equal those drawn
+    with the stated values given explicitly; ``None``, ``None`` and ``"mean"`` return to
+    the trials the scan assumes, which are the default on any other dataset.
+    """
+    from albireo.gaia_dr4 import ERROR_SCALE, NOISE_CORRELATION, GaiaDR4Dataset
+
+    plain = sb1[0]
+    dr4 = GaiaDR4Dataset(plain.epochs, frame=plain.frame, error_scale=1.0)
+    stated = ab.detection_limit(GRID, dr4, **_small())
+    explicit = ab.detection_limit(
+        GRID,
+        plain,
+        **_small(
+            draw_noise_scale=ERROR_SCALE,
+            draw_noise_correlation=NOISE_CORRELATION,
+            draw_templates="posterior",
+        ),
+    )
+    assert np.array_equal(stated.null_peaks, explicit.null_peaks)
+    assert np.array_equal(stated.signal_peaks, explicit.signal_peaks)
+    assert (
+        stated.draws
+        == explicit.draws
+        == {
+            "k1_sigma": None,
+            "noise_scale": ERROR_SCALE,
+            "noise_correlation": NOISE_CORRELATION,
+            "templates": "posterior",
+        }
+    )
+    assert "templates drawn from the posterior" in stated.summary()
+    assumed = ab.detection_limit(
+        GRID,
+        dr4,
+        **_small(draw_noise_scale=None, draw_noise_correlation=None, draw_templates="mean"),
+    )
+    assert np.array_equal(assumed.null_peaks, small.null_peaks)
+    assert np.array_equal(assumed.signal_peaks, small.signal_peaks)
+    # The scale is relative to the errors the dataset holds.
+    scaled = GaiaDR4Dataset(plain.epochs, frame=plain.frame, error_scale=ERROR_SCALE)
+    assert scaled.calibration_draws["draw_noise_scale"] == pytest.approx(1.0)
+    # Given templates leave nothing to draw, so "auto" injects them as given.
+    one = _small(ell2_grid=np.array([0.04]), n_null=1, n_trials=1)
+    given = ab.detection_limit(GRID, dr4, **one, primary_template=np.ones(GRID.n))
+    assert given.draws["templates"] == "mean"
+    assert given.draws["noise_scale"] == ERROR_SCALE
+
+
+# -- 6. the speedup from vectorization ---------------------------------------
 
 
 @pytest.mark.slow

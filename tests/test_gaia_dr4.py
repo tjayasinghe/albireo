@@ -334,6 +334,30 @@ def test_dataset_conventions():
         source.dataset(transits=[123])
 
 
+def test_dataset_states_the_trials_a_calibration_calls_for():
+    """The dataset records its error factor and states the measured DR4 noise relative to it."""
+    rows = _spectrum_rows(n=6)
+    spectra = g.read_epoch_spectra(_csv(SPECTRUM_HEADER, rows).encode())[SID]
+    source = g.GaiaDR4Source(SID, {"has_epoch_rvs": 3}, (), spectra, None)
+    scaled = source.dataset()
+    assert isinstance(scaled, g.GaiaDR4Dataset) and isinstance(scaled, ab.Dataset)
+    assert scaled.error_scale == g.ERROR_SCALE
+    # The noise is ERROR_SCALE times the published errors, which these errors already are.
+    assert scaled.calibration_draws == {
+        "draw_noise_scale": pytest.approx(1.0),
+        "draw_noise_correlation": g.NOISE_CORRELATION,
+        "draw_templates": "posterior",
+    }
+    published = source.dataset(error_scale=1.0)
+    assert published.error_scale == 1.0
+    assert published.calibration_draws["draw_noise_scale"] == pytest.approx(g.ERROR_SCALE)
+    # A dataset rebuilt from the epochs is a plain Dataset and states nothing.
+    rebuilt = ab.Dataset(published.epochs, frame=published.frame)
+    assert not hasattr(rebuilt, "calibration_draws")
+    with pytest.raises(ValueError, match="error_scale must be positive"):
+        g.GaiaDR4Dataset(published.epochs, frame=published.frame, error_scale=0.0)
+
+
 def test_a_transit_published_twice_is_kept_once():
     # The archive publishes a few transits twice: two transit_id values with the same time,
     # field of view, CCD row and flux (to rounding).
