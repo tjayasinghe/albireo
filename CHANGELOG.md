@@ -15,7 +15,7 @@ The three tiers below state where changes are expected.
 - **Experimental.** These modules are marked as such in their docstrings: `facade` (the
   `Disentangler` declaration) and `specs` (its parameter specifications), `pipeline`
   together with the `albireo` command line and the TOML schema it reads, `todcor`,
-  `rvorbit`, `library`, `match`, `templatefit`, `forecast`, `archive`, `handoff`, and the
+  `rvorbit`, `curves`, `library`, `match`, `templatefit`, `forecast`, `archive`, `handoff`, and the
   instrument readers `pepsi` and `apf` with the telluric line list `telluric`, and the
   Gaia DR4 archive client and reader `gaia_dr4`. Their
   names and interfaces are not settled and may change in any release below 1.0. Each is a
@@ -33,6 +33,34 @@ This file records what changed. The reasons are recorded elsewhere:
 
 ### Added
 
+- **Per-epoch chi-square curves against velocity (experimental).**
+  `velocity_curves(dataset, template, velocity)` (`albireo.curves`) evaluates, at every
+  epoch, the chi-square of the one-template fit of `todcor` on a shared axis of trial
+  velocities, exactly at the fractional shift of each velocity, so that every epoch has the
+  same axis in either frame. An orbit can then be fitted to the sum of the curves of epochs
+  too faint for a velocity each. `VelocityCurves.write()` writes a long CSV table
+  (identifier, velocity, chi-square less the epoch's minimum, BJD, flag) in the form nssvet
+  reads, and beside it a JSON description with each epoch's minimum and null chi-square,
+  degrees of freedom and status, the epochs left out before the call and the settings;
+  `read_velocity_curves()` reads both back. `GaiaDR4Source.velocity_curves()` labels the
+  epochs by `transit_id`, flags the transits with deblended CCD spectra, records every
+  transit the dataset leaves out with its reason, and keeps the published flux errors,
+  because a curve is a diagonal chi-square (with `ERROR_SCALE` the curves would be 1.38
+  times too steep). The decisions are in `internal/design.md` D78 and the interface in
+  `docs/api/curves.md`.
+- **A test of the faint-companion scan on Gaia DR4 spectra.**
+  `scripts/gaia_dr4_k2_scan.py` runs `k2_scan` and `detection_limit` on the RVS epoch
+  spectra of the single-lined source Gaia DR4 1826385849976147840 (P = 164 d, mass
+  function 1.74 solar masses) and of eleven SB1 and twelve constant control sources, with
+  the declaration varied one element at a time and companion-free draws under three noise
+  models. On that source the statistic, D = 25.0, exceeds every companion-free draw and
+  every control without a likely companion, but it does not localize K2, and with a static
+  spectrum in both models it falls to 4.0 and is flat in K2; the companion-free draws are
+  not valid for that configuration. D depends more on the companion's curvature weight and
+  the light fractions than on K1 or the ephemeris, and the white noise that
+  `detection_limit` draws is narrower than the spread of D over real SB1 sources. Two of
+  the eleven SB1 controls probably hold a companion. The record and its figure are in
+  `docs/benchmarks.md`. No module of the package changes.
 - **A test of the Gaia DR4 radial velocities against the epoch spectra.**
   [`docs/reports/gaia-dr4-rv-quality.md`](docs/reports/gaia-dr4-rv-quality.md) reports two
   tests of the published epoch velocities and their errors. The first uses the published

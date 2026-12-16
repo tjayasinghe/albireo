@@ -5705,3 +5705,231 @@ ranges overlap.
 - The declared conjunction keeps the published identification of the stars and saves time.
   The phase scan returned the exchanged identification on HD 339241 in this run and on
   HD 127029 in an earlier pipeline run.
+
+## Gaia DR4: the faint-companion scan on a single-lined source and controls (2026-12-16)
+
+The K₂ scan (`k2_scan`, `Disentangler.scan()`) and its calibration (`detection_limit`)
+were run on Gaia DR4 RVS epoch spectra: on one single-lined source whose mass function
+requires a massive companion, and on 23 control sources. The study follows the assessment
+of an external proposal for the follow-up of single-lined Gaia binaries with faint
+companions (`internal/design.md` D78). `python scripts/gaia_dr4_k2_scan.py run` writes the
+records (about 22 minutes), `summary` prints every number below, and `figures` draws
+Figure 5. No module of the package changes.
+
+### Source, controls and configuration
+
+Gaia DR4 1826385849976147840 has G_RVS = 11.54, 38 transits with epoch spectra (12 of them
+with deblended CCD spectra, none flagged double-lined), an RVS template of 7000 K and
+log g 2.0, and `vbroad` = 29.7 km/s. Its AstroSpectroSB1 solution has P = 164.395 ± 0.248 d,
+K₁ = 46.77 ± 2.17 km/s and e = 0.015, and a mass function of 1.74 M☉. For a primary of
+3.86 M☉ (the mass that nssvet estimates for this source) the companion has at least
+5.25 M☉, and K₂ is at most 34.4 km/s. A companion of that mass is a compact object, a close
+pair, or a hot star whose RVS spectrum holds few lines other than the broad Paschen lines.
+
+A one-star fit sets the orbit and the smoothness weights of every scan: one star of light
+1, the period within ten published errors of the NSS value, K₁ within 0.5 to 1.5 times
+it, the conjunction within 0.1 P, and e held at 0 (the published e is below 0.03). It gives
+P = 164.237 d (0.64 published errors below the NSS value), K₁ = 46.62 km/s, a residual
+z-score RMS of 0.888, and τ = 4.9 × 10³ and η = 6.88. The curvature of the one-star
+marginal likelihood over K₁ gives a standard deviation of K₁ of 0.98 km/s, against the
+published 2.17.
+
+The scan declares two stars of light 0.9 and 0.1, both with the primary's smoothness
+weights, and holds the orbit and K₁ of the one-star fit. The trial K₂ runs from 2 to
+120 km/s in steps of 2. The noise model is diagonal with the published flux errors
+(`error_scale=1`, `noise_correlation=None`), and the line spread function is the default
+RVS width. D(K₂) is twice the logarithm of the ratio of the marginal likelihoods of the
+two-star and the one-star models.
+
+The controls are of two kinds:
+
+* **SB1 controls.** Every SB1 solution with a published K₁ of at least 37 km/s (37.1 to
+  48.0) and e below 0.1 among the 3000 rows that the archive returned on 2026-12-16 for
+  SB1 solutions with G_RVS 11.0 to 12.0 and an RVS template of 6500 to 8000 K, after
+  cuts on the mass function (below 0.1 M☉), double-lined transits (none), `vbroad` (15 to
+  50 km/s), template log g (up to 3.5), transits (28 to 55) and period (5 to 1000 d).
+  Eleven sources, with P = 5.4 to 8.4 d. The query has no ordering, so a repeated query
+  can return other rows; the identifiers are fixed in the script. Each is fitted and
+  scanned like the reference source.
+* **Constant controls.** Twelve sources without an orbital solution, with
+  `rv_chisq_pvalue` above 0.5, the twelve closest to the reference source in G_RVS,
+  template temperature, `vbroad` and number of transits among the 40 that the script's
+  constant-star query returns. Each is
+  fitted as a star at rest at the reference's ephemeris and scanned with K₁ = 0 and K₂
+  from 2 to 170 km/s. For a star at rest the trial K₂ is the relative semi-amplitude, and
+  the window from 48 to 167 km/s covers K₁ + K₂ over the reference's grid.
+
+The companion-free draws resimulate the posterior mean of the one-star fit through the
+dataset's own operators (`resimulate`), with three noise models: white noise at the
+published errors (the noise that `detection_limit` draws), white noise at 0.85 of them,
+and DR4-like noise (0.85 of the published errors and AR(1) with a lag-one coefficient of
+0.24, the noise measured in the previous section). One further draw has no noise. The
+reference source has 30 draws per noise model and each SB1 control 20.
+
+### The scan of the reference source
+
+| Declaration | D max | K₂ at max [km/s] | D(K₂ = 2) | D(K₂ = 120) |
+|---|---|---|---|---|
+| as declared | 25.00 | 28 | 21.57 | 8.09 |
+| K₁ marginalized, σ = 0.98 km/s (from the spectra) | 25.31 | 28 | 21.83 | 8.46 |
+| K₁ marginalized, σ = 2.17 km/s (NSS) | 25.35 | 28 | 21.84 | 8.54 |
+| K₁ = 46.77 km/s (NSS) | 25.21 | 28 | 21.77 | 8.33 |
+| K₁ + 2 km/s | 28.42 | 26 | 24.73 | 11.79 |
+| NSS period and conjunction | 24.76 | 36 | 21.32 | 8.32 |
+| conjunction + 2 d | 24.88 | 36 | 21.25 | 9.12 |
+| companion τ × 100 (smoother) | 6.91 | 120 | 0.08 | 6.91 |
+| companion τ × 0.1 (rougher) | 38.52 | 2 | 38.52 | 1.55 |
+| light fractions 0.95 and 0.05 | 11.72 | 52 | 7.59 | 8.25 |
+| light fractions 0.7 and 0.3 | 10.23 | 2 | 10.23 | −87.55 |
+| 8612-8630 Å masked (interstellar band at 862 nm) | 22.28 | 26 | 19.29 | 7.68 |
+| Ca II triplet masked | 35.25 | 28 | 31.66 | 22.75 |
+| the 26 transits without deblended CCD spectra | 15.00 | 16 | 14.03 | −0.34 |
+
+The curve is broad. D lies within 1 of its maximum from K₂ = 14 to 48 km/s and is 21.57
+at K₂ = 2, 3.4 below the maximum.
+
+Marginalizing K₁, the NSS K₁, the NSS ephemeris and a shift of the conjunction by 2 d
+change D by at most 0.35. A K₁ 2 km/s too high raises D by 3.4, the effect recorded in
+"Calibrated faint-companion detection". On a grid of K₁ from 6 km/s below to 12 km/s
+above the fitted value in steps of 1, each model at its own best K₁, the one-star model
+takes the fitted 46.62 km/s and the two-star model 47.62 km/s at K₂ = 35, with D = 25.61.
+
+The companion's curvature weight changes D from 6.91 to 38.52, with the maximum at
+either end of the grid, and the light fractions lower it to 11.72 and 10.23. At the
+rougher weight the companion spectrum at its maximum (K₂ = 2) has no pixel beyond 3σ of
+zero among the 944 from 8462 to 8698 Å. D does not come from the interstellar band or the
+Ca II lines: masking the band lowers it by 2.7, and masking the Ca II lines raises it to
+35.25. Leaving out the 12 transits with deblended spectra lowers D to 15.00, part of
+which is the smaller sample.
+
+A companion moving with the primary instead of against it (negative K₂) gives D = 20.04
+at |K₂| = 2. It gives −2.45 at |K₂| = 46, where the companion follows the primary and its
+spectrum cannot be told from the primary's, and 17.79 at |K₂| = 120. Near K₂ = 0 the two
+tracks describe the same nearly static spectrum and give D of 20 to 22. A high D
+therefore does not require a component that moves against the primary.
+
+### Companion-free draws and the detection limit
+
+`detection_limit` injected the companion at K₂ = 34 km/s, with 100 companion-free trials
+and 30 trials at each injected light fraction (303 s). The threshold at a false-alarm
+probability of 1% is D = 11.77; the companion-free peaks lie from −8.40 to 11.77 with a
+median of 1.15. No rung reached 95% completeness, so no limit is set.
+
+| ℓ₂ | 0.01 | 0.02 | 0.03 | 0.05 | 0.08 | 0.12 |
+|---|---|---|---|---|---|---|
+| completeness | 0 | 0 | 0 | 0.033 | 0.200 | 0.867 |
+| median peak D | 3.17 | 3.51 | 3.48 | 4.97 | 8.61 | 18.61 |
+
+The data exceed all 100 companion-free peaks. The three noise models give:
+
+| Noise of the draws | peak D median | peak D max | D(K₂ = 2) max | D(30) − D(2) max | draws above 11.77 |
+|---|---|---|---|---|---|
+| white, published errors | 2.18 | 7.47 | 7.47 | −1.60 | 0 of 30 |
+| white, 0.85 × published errors | −4.43 | 1.58 | 1.58 | −4.41 | 0 of 30 |
+| DR4-like | 4.91 | 14.66 | 14.52 | 0.53 | 1 of 30 |
+| the data | 25.00 | | 21.57 | 3.39 | |
+
+Under white noise 29 of the 30 draws at the published errors and all 30 at 0.85 of them
+peak at K₂ = 2, none at 10 km/s or more, and D(30) lies below D(2) in every draw. Under
+DR4-like noise 20 of 30 peak at K₂ = 2 and 7 at 10 km/s or more. The data lie outside
+every draw of the three models, both in level (D(K₂ = 2) = 21.57 against at most 14.52)
+and in the rise from K₂ = 2 to 30 (3.39 against at most 0.53). Without noise the
+companion-free draw gives D = −17.52 at K₂ = 2 and −40.52 at 120, so on this source the
+injection of the posterior mean does not by itself raise D.
+
+### A static spectrum in both models
+
+`k2_scan(nebular=True)` adds a third free spectrum, at constant velocity and with the
+primary's smoothness weights, to both models. D then has a maximum of 4.02 at K₂ = 34 and
+is 3.99 at K₂ = 2, 3.97 at 30, 3.43 at 60 and −0.26 at 120. With the static spectrum's
+curvature weight a tenth of the primary's, D is at most 6.85, at K₂ = 2. The static
+spectrum takes up the part of D that does not depend on K₂. What remains lies from 3.88
+to 4.02 between K₂ = 2 and 34 km/s, so the position of its maximum carries no
+information.
+
+The companion-free draws do not hold for this configuration. Without noise, the draw from
+the fit with the static spectrum gives D = 17.24 at K₂ = 2, 13.67 at 30, 7.25 at 60 and
+−3.85 at 120, where the plain configuration gives −17.52 at K₂ = 2. With white noise at
+the published errors the median of 8 draws is 10.15 at K₂ = 2. The data, at 3.99, lie
+below the median of their own null. The cause of the offset has not been established.
+D = 4.0 therefore has no null distribution, and it is neither a detection nor a limit.
+The constant controls cannot supply one, because for a star at rest the static spectrum
+is the primary's.
+
+### Controls
+
+| Source | P [d] | K₁ fit (NSS) [km/s] | transits | D max | K₂ at max | D(K₂ = 2) | co-moving max | white draws median / max | DR4-like draws median / max |
+|---|---|---|---|---|---|---|---|---|---|
+| 2275550643532523648 | 5.502 | 50.6 (48.0) | 33 | 153.82 | 82 | 66.76 | 61.34 | −0.87 / 9.35 | 5.17 / 16.43 |
+| 2062263181791235456 | 8.059 | 46.2 (48.0) | 41 | 9.78 | 38 | 5.75 | 4.96 | 1.04 / 6.34 | 6.10 / 14.10 |
+| 3126119713364141056 | 5.803 | 44.4 (44.6) | 36 | −0.18 | 104 | −1.37 | −0.66 | 4.11 / 7.34 | 5.94 / 16.48 |
+| 997183241676053632 | 6.483 | 41.4 (42.5) | 37 | −3.55 | 54 | −4.22 | −3.05 | 1.12 / 12.93 | 6.90 / 16.15 |
+| 4484380030988100608 | 7.668 | 40.3 (41.0) | 52 | 37.20 | 74 | 11.40 | 9.69 | 3.54 / 9.18 | 8.95 / 15.94 |
+| 3154400045782584192 | 8.404 | 40.9 (40.9) | 41 | 3.36 | 104 | −3.94 | −0.74 | 1.59 / 6.44 | 6.33 / 12.39 |
+| 3101382724662243584 | 6.568 | 38.7 (40.1) | 33 | 0.92 | 120 | −2.24 | −0.28 | 0.67 / 5.53 | 5.58 / 17.58 |
+| 4049636019671611136 | 6.727 | 34.7 (38.8) | 33 | 7.69 | 120 | 0.73 | 4.62 | 3.59 / 10.30 | 3.87 / 12.77 |
+| 4323212139129526016 | 6.846 | 38.1 (38.6) | 42 | −3.18 | 94 | −3.50 | −2.89 | 2.25 / 11.75 | 6.83 / 14.94 |
+| 2213468368739513344 | 7.838 | 38.3 (37.6) | 35 | 8.89 | 120 | −0.69 | 0.23 | 2.42 / 8.66 | 5.04 / 11.00 |
+| 2060567773534301184 | 5.372 | 36.6 (37.1) | 41 | 2.63 | 112 | −0.71 | −0.99 | 3.01 / 5.96 | 4.57 / 10.12 |
+
+Two SB1 controls exceed every draw by far, with a maximum inside the grid:
+2275550643532523648 (D = 153.82 at K₂ = 82 km/s, the co-moving track 61.34) and
+4484380030988100608 (37.20 at 74 km/s). Their spectra probably hold a companion's lines.
+They were not examined further and are left out of the statements below, which use the
+script's rule (a maximum more than 10 above every DR4-like draw).
+
+On the other nine, D lies from −3.55 to 9.78 and D(K₂ = 2) is at most 5.75. Two exceed
+all 20 white-noise draws, three lie at or above the 95th percentile of them and three at
+or below the 5th. None lies at or above the 95th percentile of the DR4-like draws, and
+three lie at or below the 5th. The white-noise draws are therefore narrower than the
+spread of D over real SB1 sources, and the DR4-like draws lie above it. Nine controls and
+20 draws each do not determine the noise model between the two.
+
+Without noise, D(K₂ = 2) over the eleven SB1 controls lies from −20.74 to 4.33. It is
+positive on two, 4049636019671611136 (4.33) and 2060567773534301184 (2.13), so the
+injection of the posterior mean can raise D by a few units in the plain configuration
+too.
+
+On the constant controls, D(K₂ = 2) lies from −3.22 to −1.83. The maximum of D in the
+window from 48 to 167 km/s lies from −4.46 to 13.24 (median −0.77). It falls at the upper
+edge of the window on five of the twelve, and the two largest (10.38 and 13.24) rise
+toward K₂ = 170.
+
+[![Figure 5](reports/gaia-dr4/figures/fig07-k2-scan-light.png#gh-light-mode-only)](reports/gaia-dr4/figures/fig07-k2-scan-light.png)
+[![Figure 5](reports/gaia-dr4/figures/fig07-k2-scan-dark.png#gh-dark-mode-only)](reports/gaia-dr4/figures/fig07-k2-scan-dark.png)
+
+*Figure 5.* D(K₂) against the trial K₂. (a) Gaia DR4 1826385849976147840: the companion
+moving against the primary (blue), moving with it (orange, plotted at |K₂|), and moving
+against it with a static spectrum in both models (green). The shaded band is the range of
+30 companion-free draws with DR4-like noise, and the dotted line the median of 30 with
+white noise at the published errors. (b) The nine SB1 controls without a likely companion
+(gray), 4484380030988100608 (black) and the source of (a) (blue); 2275550643532523648
+(D = 154) is off scale. The dashed line in both panels is the 1% false-alarm threshold of
+`detection_limit` on the source of (a), D = 11.77.
+
+### Conclusions
+
+- On Gaia DR4 1826385849976147840, D = 25.0 exceeds every companion-free draw of three
+  noise models, the 1% threshold of `detection_limit` (11.77), and every control without
+  a likely companion. It does not localize K₂ (within 1 of its maximum from 14 to
+  48 km/s), and 21.6 of it is reached at K₂ = 2. With a static spectrum in both models it
+  falls to 4.0 and is flat in K₂. The departure of the spectra from the one-star model is
+  described by a static spectrum. Whether a moving companion is also present cannot be
+  decided, because the companion-free draws are not valid with a static component.
+- On DR4 spectra D depends more on the companion's curvature weight (6.9 to 38.5) and the
+  light fractions (10.2 to 25.0) than on K₁ within its errors (25.0 to 25.4) or the
+  ephemeris (24.8 to 25.0). A search must fix these before it is calibrated, and calibrate
+  with the values it uses.
+- The error of the ephemeris does not change D on this source, so draws over the
+  ephemeris are not needed for it.
+- The noise of `detection_limit` (white, at the published errors) is narrower than the
+  spread of D over real SB1 sources, and DR4-like noise lies above it. The threshold of
+  11.77 is exceeded by 1 of 30 DR4-like draws on the reference source.
+- Without noise, the resimulation from the posterior mean gives D(K₂ = 2) = +17.2 when
+  the models hold a static spectrum, and up to +4.3 on two of eleven SB1 controls without
+  one.
+- A calibration on DR4 spectra needs: correlated noise at the measured level in the
+  companion-free draws; a static spectrum in the companion-free model, with draws that do
+  not rest on the posterior mean; controls with moving primaries, since constant stars
+  cannot test static light; a report of the interval of K₂ over which D lies near its
+  maximum; and the co-moving track as a control.
