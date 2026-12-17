@@ -33,6 +33,42 @@ This file records what changed. The reasons are recorded elsewhere:
 
 ### Added
 
+- **A BOSZ 2024 box from 10,000 to 16,000 K for late-B stars.** `bosz2024-lateb-rvs` and
+  `bosz2024-lateb-r20000` cover 10,000 to 16,000 K in 500 K steps, log g 3.0 to 5.0 and
+  [M/H] -1.0 to +0.5, the top of BOSZ 2024. All 455 nodes are published and ATLAS9
+  (verified against the archive listing on 2026-12-16, a harvest of which is a test
+  fixture), and the bottom row is the top row of the hot box. The download is 687.8 MB
+  once; the caches are 4.9 MB (RVS) and 51.4 MB (optical). `crossval_library` at doubled
+  spacing gives an rms error in normalized flux of 0.21% (RVS) and 0.093% (optical) for
+  the cubic. The caveats state that the grid is LTE and which lines are biased by it, that
+  the Paschen wings leave no continuum pixel in the RVS band, and how wide the Balmer
+  wings are against the default knots of `Fit.renormalize_epochs`.
+  `scripts/bosz_lateb_checks.py` prints the numbers the caveats quote, and
+  `scripts/bosz_lateb_closed_loop.py` disentangles and label-fits simulated late-B SB2s
+  from the box. In the optical (R = 10,000, S/N 150, 20 epochs) a fit in the right basin
+  recovers log g to 0.013 dex. `Fit.renormalize_epochs` at its default 12 Angstrom knots
+  moves log g by up to 0.205 dex, and at 100 Angstrom knots by at most 0.008 dex. In the
+  Gaia DR4 RVS epoch product at S/N 80 none of three simulated pairs is disentangled;
+  the caveats state both results.
+
+- **Non-LTE B-star entries from TLUSTY BSTAR2006, and `ingest_tlusty`.**
+  `tlusty-bstar2006-rvs` and `tlusty-bstar2006-r20000` are the solar, 2 km/s set of Lanz &
+  Hubeny (2007): Teff 15,000 to 30,000 K in 1000 K steps and log g 3.0 to 4.75 in 0.25 dex,
+  128 models, with no metallicity axis. The authors' site no longer serves the grid, so
+  `ingest_tlusty` fetches the 359.1 MB archive file from the Internet Archive's capture of
+  2020-12-29 in byte ranges, accepts it only with its pinned size and SHA-256, normalizes
+  the intrinsic spectra by their continuum files and convolves them to R = 20,000. The
+  continuum is kept as the Eddington flux, the quantity of the BOSZ continuum: at 15,000
+  and 16,000 K the TLUSTY continuum is 0.95-0.99 of the BOSZ one. The grid's terms allow
+  non-commercial use only and forbid redistribution without the authors' permission;
+  `library_info` states them and the build prints them. `crossval_library` at doubled
+  spacing gives 0.061% (RVS) and 0.075% (optical) for the cubic. Where the families overlap,
+  the non-LTE spectra at 15,000 K fitted with the LTE late-B box come out 0.19-0.28 dex high
+  in log g in the optical and 746-2163 K cool in the RVS band; the caveats of both state
+  this. `scripts/tlusty_bstar2006_checks.py` prints the numbers, and
+  `scripts/bosz_lateb_closed_loop.py --library tlusty` runs the closed loop on an early-B
+  pair.
+
 - **Localization, binomial intervals and trials that depart from the scan in
   `detection_limit`.** Every trial now records the trial K2 at its peak
   (`DetectionLimit.null_k2_peaks`, `signal_k2_peaks`, `signal_k2_true`), and
@@ -1306,6 +1342,14 @@ This file records what changed. The reasons are recorded elsewhere:
 
 ### Fixed
 
+- **The continuum unit of the BOSZ entries.** `ingest_bosz` recorded
+  `meta["continuum_unit"]` as "upstream BOSZ surface flux". The BOSZ 2024 files hold the
+  Eddington flux H_lambda (erg s-1 cm-2 A-1), the surface flux divided by 4 pi; the
+  TLUSTY entries, which store H_lambda, have continua 0.95-0.99 of the BOSZ ones at the
+  nodes the two share. The key now reads "upstream Eddington flux H_lambda, erg s-1 cm-2
+  A-1" for both families, and a cache built earlier is relabelled when it is read; its
+  arrays and content digest are unchanged. Only the label was wrong: the model uses ratios
+  of continua, in which the unit cancels.
 - **The simplex interpolator outside the hull of a lattice.** `SimplexInterpolator` takes
   the simplex whose smallest barycentric coordinate is largest. Outside the hull of a
   lattice several simplices share that coordinate exactly (it is the point's distance

@@ -1,0 +1,56 @@
+{
+  "S1": {
+    "light_fractions": [
+      0.7721724418926811,
+      0.22782755810731903
+    ],
+    "k_injected": [
+      100.40090317219843,
+      152.122580563937
+    ],
+    "n_samples": 34560,
+    "median_sigma": 0.009362226151341977,
+    "chi2_static_both": 1553.4338122064644,
+    "rms_deviation_both": 0.0019828155490612,
+    "chi2_static_primary": 7886.764294356963,
+    "rms_deviation_primary": 0.004411956680801162,
+    "chi2_static_secondary": 3379.7940945472865,
+    "rms_deviation_secondary": 0.0028735803647865657
+  },
+  "S2": {
+    "light_fractions": [
+      0.6701132866530611,
+      0.32988671334693886
+    ],
+    "k_injected": [
+      112.24962980818556,
+      137.1939919877824
+    ],
+    "n_samples": 34560,
+    "median_sigma": 0.009321275660305477,
+    "chi2_static_both": 3994.506312979477,
+    "rms_deviation_both": 0.0030754931886484544,
+    "chi2_static_primary": 14222.3305357198,
+    "rms_deviation_primary": 0.005829869596809236,
+    "chi2_static_secondary": 4336.3962470856895,
+    "rms_deviation_secondary": 0.0032566098525768305
+  },
+  "S3": {
+    "light_fractions": [
+      0.5543678137201807,
+      0.4456321862798192
+    ],
+    "k_injected": [
+      120.5025589278227,
+      126.84479887139231
+    ],
+    "n_samples": 34560,
+    "median_sigma": 0.009315344115642655,
+    "chi2_static_both": 708.1626364932574,
+    "rms_deviation_both": 0.0013269538132921269,
+    "chi2_static_primary": 8645.127864669248,
+    "rms_deviation_primary": 0.004570768514582986,
+    "chi2_static_secondary": 6729.376345525998,
+    "rms_deviation_secondary": 0.004029849842494869
+  }
+}

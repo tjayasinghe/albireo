@@ -4,11 +4,12 @@
 change.
 
 A library is a published grid of synthetic spectra (BOSZ, Bohlin et al. 2017 and Mészáros
-et al. 2024; POLLUX, Palacios et al. 2010; PHOENIX, Husser et al. 2013) reduced to the four
-quantities a label fit needs: the node labels, the normalized flux at each node, the
-continuum at each node, and the wavelength scale those are tabulated on. The medium of that
-wavelength scale is a required field of :class:`SpectralLibrary`. Everything else in the
-upstream distributions (SEDs, stratifications, ionizing fluxes) is dropped at ingest.
+et al. 2024; TLUSTY BSTAR2006, Lanz & Hubeny 2007; POLLUX, Palacios et al. 2010; PHOENIX,
+Husser et al. 2013) reduced to the four quantities a label fit needs: the node labels, the
+normalized flux at each node, the continuum at each node, and the wavelength scale those
+are tabulated on. The medium of that wavelength scale is a required field of
+:class:`SpectralLibrary`. Everything else in the upstream distributions (SEDs,
+stratifications, ionizing fluxes) is dropped at ingest.
 
 The module does not synthesize spectra: there is no line list, no model atmosphere and no
 radiative transfer. albireo reads grids computed elsewhere and cites them. Bespoke synthesis
@@ -33,6 +34,7 @@ References
 ----------
 Bohlin, R. C., Mészáros, Sz., Fleming, S. W., et al. 2017, AJ, 153, 234
 Husser, T.-O., Wende-von Berg, S., Dreizler, S., et al. 2013, A&A, 553, A6
+Lanz, T., & Hubeny, I. 2007, ApJS, 169, 83
 Mészáros, Sz. & Allende Prieto, C. 2013, MNRAS, 430, 3285
 Mészáros, Sz., Bohlin, R., Allende Prieto, C., et al. 2024, A&A, 688, A197
 Palacios, A., Gebran, M., Josselin, E., et al. 2010, A&A, 516, A13
@@ -46,7 +48,9 @@ import hashlib
 import itertools
 import json
 import os
+import tarfile
 import urllib.error
+import urllib.request
 import weakref
 from collections import OrderedDict
 from collections.abc import Sequence
@@ -59,9 +63,9 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from albireo.archive import _part_path
-from albireo.examples import _download_with_retries, _sha256, cache_dir
-from albireo.grids import LogGrid, air_to_vacuum, vacuum_to_air
+from albireo.archive import _part_path, _with_retries
+from albireo.examples import _USER_AGENT, _download_with_retries, _sha256, cache_dir
+from albireo.grids import C_KMS, LogGrid, air_to_vacuum, vacuum_to_air
 from albireo.operators import _rebin_arrays
 
 __all__ = [
@@ -1147,6 +1151,64 @@ _BOSZ_COOL_AXES: dict[str, Any] = {
     "mh": [-1.0, -0.75, -0.5, -0.25, 0.0, 0.25, 0.5],
 }
 
+# The late-B box continues the hot box from its top node, 10,000 K, to the top of the grid
+# at 16,000 K. BOSZ steps by 250 K up to 12,000 K and by 500 K above it; every second node
+# is taken below 12,000 K so that the axis is uniform, as the Catmull-Rom weights assume.
+# log g 3.0 is the floor of the published grid above 12,000 K (log g 2.0 and 2.5 stop at
+# 12,000 K), so the box is the largest rectangle the grid holds over 10,000-16,000 K at the
+# [M/H] range of the other boxes. Every node is ATLAS9 ("ap"), so there is no seam. Verified
+# against the archive on 2026-12-16 from the fourteen metallicity indexes under r20000/ and
+# one HEAD request per node: all 455 are published at a+0.00, c+0.00, v2, r20000, with
+# Last-Modified 2025-04-03 to 2025-04-07, 687.8 MB in all.
+_BOSZ_LATEB_AXES: dict[str, Any] = {
+    "teff": [float(t) for t in range(10000, 16001, 500)],
+    "logg": [3.0, 3.5, 4.0, 4.5, 5.0],
+    "mh": [-1.0, -0.75, -0.5, -0.25, 0.0, 0.25, 0.5],
+}
+
+# The BSTAR2006 box is the largest rectangle of the solar, 2 km/s set (Lanz & Hubeny 2007).
+# Its lower log g edge rises from 1.75 at 15,000 K to 3.00 at 29,000 and 30,000 K, and its
+# upper edge is 4.75 throughout, so log g 3.00-4.75 is complete at every temperature.
+# Verified on 2026-12-17 from the member list of BGvispec_v2.tar: 163 models, each with its
+# spectrum (.vis.7) and continuum (.vis.17), and all 128 nodes of this box among them.
+_TLUSTY_BSTAR_AXES: dict[str, Any] = {
+    "teff": [float(t) for t in range(15000, 30001, 1000)],
+    "logg": [3.0 + 0.25 * i for i in range(8)],
+}
+# One composition: BG is the solar set (Grevesse & Sauval 1998, He/H = 0.1 by number).
+# The intrinsic spectra are convolved here to the resolving power of the BOSZ entries.
+_TLUSTY_BSTAR_FIXED: dict[str, Any] = {
+    "mh": 0.0,
+    "composition": "BG",
+    "vmicro": 2,
+    "resolution": 20000,
+}
+
+
+@dataclass(frozen=True)
+class _PinnedArchive:
+    """One upstream archive file, fixed by its size and SHA-256."""
+
+    url: str
+    n_bytes: int
+    sha256: str
+
+
+# The authors' site has served no grid since at least May 2026: tlusty.oca.eu answered 403
+# and 404 on 2026-12-17, and the URLs printed in the papers redirect to it or no longer
+# resolve. The copy fetched is the Internet Archive's capture of 2020-12-29, whose id_ form
+# returns the original bytes (original Last-Modified 2015-09-23). The size and the digest
+# pin those bytes, measured on the copy downloaded on 2026-12-17, so that a changed capture
+# is refused rather than ingested.
+_TLUSTY_ARCHIVES: dict[tuple[str, int], _PinnedArchive] = {
+    ("BG", 2): _PinnedArchive(
+        url="https://web.archive.org/web/20201229054924id_/"
+        "http://tlusty.oca.eu/Tlusty2002/database/BGvispec_v2.tar",
+        n_bytes=359_065_600,
+        sha256="bc26fd04d3a6016ecd0abef54951c3fccd82cdd26d9643eb60830cf99bb1c37b",
+    ),
+}
+
 _BOSZ_COOL_CAVEATS = (
     "The temperature axis has every second BOSZ node (200 K where the grid has 100 K), so "
     "the interpolation error measured by Meszaros & Allende Prieto (2013) on 250 K does "
@@ -1238,6 +1300,170 @@ _BOSZ_HOT_CAVEATS = (
     "eight-level hydrogen atom, which carries no transition from n >= 9, and n >= 9 is the "
     "crowded end of the Paschen series inside this band. Check a build on the high Paschen "
     "members before trusting the band above 8000 K.",
+)
+
+# Shared by both late-B entries. The band-specific statements follow.
+_BOSZ_LATEB_CAVEATS = (
+    "Everything is LTE: ATLAS9 atmospheres and spectra synthesized with Synspec through "
+    "Synple (Meszaros et al. 2024, Sect. 3.1). The paper stops the grid at 16,000 K for "
+    "want of NLTE in ATLAS9 and gives no estimate of the LTE error below it. A Teff or "
+    "log g fitted with this box is an LTE label, not a stellar parameter of the quality a "
+    "non-LTE analysis of a B star gives. Published non-LTE studies at these temperatures "
+    "find the hydrogen wings close to LTE at log g of 3.5 and above, with LTE placing "
+    "log g slightly high, and find the metal and helium lines named in the band caveats "
+    "biased.",
+    # Measured by scripts/bosz_lateb_checks.py on the builds of 2026-12-16.
+    "The temperature axis takes every second published node below 12,000 K (500 K where "
+    "the grid has 250 K), so that the axis is uniform. The interpolation errors that "
+    "Meszaros & Allende Prieto (2013) measured on 250 K steps do not transfer. "
+    "crossval_library at the doubled spacing of 1000 K gives an rms error in normalized "
+    "flux of 0.21% in the RVS band and 0.093% in the optical for the cubic (0.30% and "
+    "0.15% for the linear), largest at 10,000-11,000 K, where the metal lines still "
+    "change fastest with temperature.",
+    "Microturbulence is pinned at 2 km/s, the value the ATLAS9 atmospheres were computed "
+    "with, so structure and synthesis agree. Helium is not an axis of the grid, so a "
+    "helium-rich or helium-weak star is outside it.",
+    # Measured by scripts/tlusty_bstar2006_checks.py --cross-fits on the builds of
+    # 2026-12-17: the non-LTE spectra at 15,000 K and log g 3.0-4.5 fitted with this box.
+    "At 15,000 and 16,000 K the box overlaps the non-LTE entries tlusty-bstar2006-*. "
+    "Their spectra at 15,000 K and log g 3.0-4.5, fitted with this box (an additive "
+    "Chebyshev of order 2, no rotation), come out 0.19-0.28 dex high in log g and 350 K "
+    "to the top of the box hot in the optical, and 746-2163 K cool in the RVS band. The "
+    "comparison does not separate non-LTE from the two families' other differences "
+    "(codes, atomic data, solar mixture), but it bounds what the choice of grid does to "
+    "the labels at the top of this box. From 15,000 K up, prefer the TLUSTY entries.",
+    # Measured on the archive index on 2026-12-16: the 455 shards of this box have
+    # Last-Modified 2025-04-03 to 2025-04-07. The defects are those of the HLSP README
+    # (known issues of 2024 Oct. 25, update of 2025 Sept. 24).
+    "The archive's shards for this box carry Last-Modified dates of 3 to 7 April 2025, "
+    "earlier than the recomputation the upstream note names. The two defects that "
+    "recomputation corrected, hydrogen lines missing beyond 5.8 micron and OH+ in models "
+    "below 6500 K, reach neither the bands nor the temperatures of this box, so the date "
+    "does not bear on it; that the served spectra equal the recomputed ones byte for byte "
+    "is not established.",
+)
+
+_TLUSTY_BSTAR_CAVEATS = (
+    "Source. The authors' site (tlusty.oca.eu) has served no grid since at least May "
+    "2026. The archive file is fetched from the Internet Archive's capture of 2020-12-29, "
+    "which is not a distribution channel the authors maintain; its size and SHA-256 are "
+    "pinned, so a changed capture is refused rather than ingested.",
+    "Terms. The TLUSTY copyright page (Hubeny & Lanz) allows non-commercial, not-for-profit "
+    "use and forbids redistribution without prior authorization. It is written for the "
+    "codes; no separate statement for the grids was found. albireo does not redistribute "
+    "the grid: each machine downloads it. Do not share the raw archive or the built cache "
+    "outside the group that uses it without the authors' permission.",
+    "Physics. Non-LTE, line-blanketed, plane-parallel and hydrostatic atmospheres (TLUSTY "
+    "201) with spectra from SYNSPEC 48 (Lanz & Hubeny 2007). There is no wind, so stars "
+    "whose lines are shaped by one (supergiants, emission-line stars) are outside the "
+    "model; the box stops at log g 3.0. One composition: solar (Grevesse & Sauval 1998) "
+    "with He/H = 0.1 by number and a microturbulence of 2 km/s, so [M/H] must be Fixed at "
+    "0 in a fit and a helium-enriched star is fitted with the wrong helium lines.",
+    "Resolution. The upstream spectra are intrinsic (lambda/dlambda about 270,000, "
+    "irregularly sampled). The ingest normalizes each by its continuum file, convolves it "
+    "with a Gaussian of FWHM lambda/20,000 and samples it at the pixel density of the BOSZ "
+    "R = 20,000 products, so the library declares the same resolving power as the BOSZ "
+    "entries. The continuum is the upstream Eddington flux H_lambda, the quantity the BOSZ "
+    "2024 continuum also gives, so light ratios between the two families are consistent.",
+)
+_TLUSTY_UPSTREAM_NOTE = (
+    "BSTAR2006 was released in 2007 and has not been recomputed. NLTE-OBGRID (Bohlin et "
+    "al. 2022, MAST, CC BY 4.0) re-synthesized its atmospheres with SYNSPEC at R = 5000 "
+    "in vacuum; it is not used here because that resolution is below the Gaia RVS's."
+)
+# Measured by scripts/tlusty_bstar2006_checks.py --cross-fits on the builds of 2026-12-17;
+# the line depths at log g 4.0, the comparison with bosz2024-lateb-* at [M/H] 0.
+_TLUSTY_BSTAR_OPTICAL_CAVEATS = (
+    "crossval_library at doubled spacing (2000 K, 0.5 dex) gives an rms error in "
+    "normalized flux of 0.075% for the cubic (0.11% for the linear), 0.020-0.041% per "
+    "held-out temperature from 15,000 to 21,000 K and 0.22% at 29,000 K. The largest "
+    "error, 9.7%, is in the core of He I 6678 at 29,000 K and log g 3.25, the hot, low-"
+    "gravity corner of the box, where the lines change fastest with the labels.",
+    "The Balmer wings stay 1% below the continuum out to 34-42 Angstrom from H-delta to "
+    "H-alpha at 15,000 K and 18.6-19.5 Angstrom at 30,000 K (log g 4.0). "
+    "Fit.renormalize_epochs at its default knots of 12 Angstrom follows wings of that "
+    "width (measured on the late-B BOSZ box, whose caveats give the numbers); renormalize "
+    "with knots wider than the wings, or not at all.",
+    "Against the LTE box bosz2024-lateb-r20000 at 15,000 and 16,000 K (log g 3.0-4.5, "
+    "[M/H] 0) the normalized spectra differ by 0.79-1.17% rms. The He I lines are stronger"
+    " here: at 15,000 K and log g 4.0 the central depth of He I 5876 is 0.47 against 0.33 "
+    "in LTE, that of He I 6678 0.34 against 0.22, and that of Mg II 4481 0.58 against "
+    "0.49. Fitted with this entry (an additive Chebyshev of order 2, no rotation), the LTE"
+    " spectra at 16,000 K and log g 3.5-4.5 come out 0.22-0.27 dex low in log g, with Teff"
+    " at 15,000-15,215 K, at or near the bottom of this box. The comparison does not "
+    "separate non-LTE from the families' other differences (codes, atomic data, solar "
+    "mixture). The continuum here is 0.95-0.97 of the BOSZ one in this band.",
+)
+_TLUSTY_BSTAR_RVS_CAVEATS = (
+    "crossval_library at doubled spacing (2000 K, 0.5 dex) gives an rms error in "
+    "normalized flux of 0.061% for the cubic (0.093% for the linear), 0.033-0.086% per "
+    "held-out temperature from 15,000 to 28,000 K and 0.15% at 29,000 K; the largest error"
+    " is 2.3%.",
+    "The Paschen series fills the band. At log g 4.0 no pixel of it is within 1% of the "
+    "continuum at 15,000, 18,000, 20,000, 25,000 or 30,000 K, and the flux between "
+    "neighbouring members peaks at 0.94-0.98 at 15,000 K. From 15,000 to 30,000 K the "
+    "depth of Ca II 8542 falls from 0.22 to 0.04 and that of P13 from 0.21 to 0.07. Ca is "
+    "not among the explicit, non-LTE species of BSTAR2006 (Lanz & Hubeny 2007, Sect. 3: H,"
+    " He, C, N, O, Ne, Mg, Al, Si, S and Fe), so the Ca II triplet here does not carry the"
+    " overionization of Ca II that Sitnova et al. (2018) find in non-LTE.",
+    "Against the LTE box bosz2024-lateb-rvs at 15,000 and 16,000 K (log g 3.0-4.5, [M/H] "
+    "0) the normalized spectra differ by 2.5-3.0% rms: the band absorbs more here (mean "
+    "depth 5.8-6.9% against 3.4-4.4%), and at 15,000 K and log g 4.0 P13 has a central "
+    "depth of 0.21 against 0.18 and Ca II 8542 0.22 against 0.18. Fitted with this entry "
+    "(an additive Chebyshev of order 2, no rotation), the LTE spectra at 16,000 K come out"
+    " 95-1152 K hot, and these spectra at 15,000 K fitted with the LTE box 746-2163 K "
+    "cool. The continuum here is 0.97-0.99 of the BOSZ one in this band.",
+    "The air scale cannot be measured in this band, which holds no isolated reference "
+    "line. It is checked at every build of the optical entry from the same archive, and "
+    "the Paschen minima of the upstream spectra lie within 0.05 Angstrom of their air "
+    "wavelengths (measured on BG15000g200v2.vis.7).",
+)
+
+# Measured by scripts/bosz_lateb_checks.py at log g 4.0 and [M/H] 0 on the build of
+# 2026-12-16; the band is albireo's RVS_BAND, 8460-8700 Angstrom in vacuum. The closed loop
+# by scripts/bosz_lateb_closed_loop.py (--band rvs, with --signal and --truth-start).
+_BOSZ_LATEB_PASCHEN_CAVEAT = (
+    "In the RVS band the Paschen series carries the spectrum at these temperatures. From "
+    "10,000 to 16,000 K the depth of Ca II 8542 falls from 0.45 to 0.16 while P13 and P12 "
+    "keep depths of 0.28 to 0.16 and 0.33 to 0.20, and Ca II 8498, 8542 and 8662 lie within "
+    "4.5 Angstrom of P16, P15 and P13, so a velocity from this band is a hydrogen-line "
+    "velocity. The Stark-broadened wings of the members meet: at 10,000, 12,000, 14,000 "
+    "and 16,000 K and log g 4.0 no pixel of RVS_BAND is within 1% of the continuum, the "
+    "flux between neighbouring members peaks at 0.96 to 0.99, and the band's mean depth "
+    "is 8.6% at 10,000 K and 4.7% at 16,000 K. A continuum normalization or an additive "
+    "nuisance on the scale of the band therefore removes part of the wings, which carry "
+    "log g. Above about 9000 K Ca II is overionized in non-LTE (Sitnova et al. 2018), so "
+    "the LTE triplet is too strong at a given abundance and an [M/H] that follows it comes "
+    "out low; in Gaia DR3 a mismatch in the Ca II to Paschen ratio of the templates moved "
+    "hot-star velocities by about -20 km/s before it was corrected (Blomme et al. 2023). "
+    "In a closed loop on three simulated pairs from this box (12,300 to 15,800 K, v sin i "
+    "100 to 250 km/s, K of 100 to 152 km/s) in the DR4 epoch product at S/N 80 with 36 "
+    "transits, none was disentangled: the broad hydrogen profiles of the two stars largely "
+    "cancel in the composite as they move in antiphase, a static model misfits the "
+    "noise-free epochs by a chi-square of only 708 to 3995 over 34,560 samples, and for "
+    "one pair the posterior prefers a single static spectrum to the true orbit."
+)
+
+# Widths measured by scripts/bosz_lateb_checks.py at log g 4.0 and [M/H] 0 on the build of
+# 2026-12-16; the effect of renormalize_epochs by scripts/bosz_lateb_closed_loop.py
+# (--band optical --renormalize, systems S1 started at the truth and S2).
+_BOSZ_LATEB_BALMER_CAVEAT = (
+    "The Balmer wings are wide at these temperatures: H-delta to H-alpha stay 1% below the "
+    "continuum out to 31-37 Angstrom from their centres at 16,000 K and 47-63 Angstrom at "
+    "10,000 K, and 5% below it out to 14-16 and 27-34 Angstrom. A continuum correction "
+    "with knots closer than that follows the wings. In a closed loop on two simulated "
+    "late-B pairs at 4280-4520 Angstrom and R = 10,000, Fit.renormalize_epochs applied to "
+    "exactly normalized epochs at its default knots of 12 Angstrom moved the fitted log g "
+    "up to 0.205 dex from the truth, against at most 0.013 dex without it; excluding "
+    "H-gamma to 50 Angstrom still left 0.090 dex, and knots every 100 Angstrom left at "
+    "most 0.008 dex. Renormalize such epochs with knots wider than the wings, or not at "
+    "all. Among the other lines of the range, He I 4026 and 4471 are close to "
+    "LTE, while He I 5876 and 6678 cannot be reproduced in LTE from about 15,000 K "
+    "(Przybilla et al. 2011; Bayazitov et al. 2026); Mg II 4481 is stronger in non-LTE, "
+    "with abundance corrections of -0.16 to -0.36 dex at 10,400 to 17,500 K (Alexeeva et "
+    "al. 2018); and the non-LTE corrections of Si II 6347 and 6371 change sign near "
+    "13,000 to 14,000 K (Mashonkina 2020). A fit that lets these lines carry [M/H] or Teff "
+    "inherits their bias."
 )
 
 _LIBRARIES: dict[str, _Library] = {
@@ -1370,6 +1596,54 @@ _LIBRARIES: dict[str, _Library] = {
         download_mb=532.0,
         cache_mb=4.0,
     ),
+    "bosz2024-lateb-r20000": _Library(
+        name="bosz2024-lateb-r20000",
+        description=(
+            "BOSZ 2024 (ATLAS9, LTE) late-B optical, R = 20,000, 4000-7000 Angstrom, "
+            "10,000-16,000 K"
+        ),
+        source="bosz2024",
+        version="1",
+        wave_range=(4000.0, 7000.0),
+        medium="air",
+        label_names=("teff", "logg", "mh"),
+        axes=_BOSZ_LATEB_AXES,
+        fixed=_BOSZ_FIXED,
+        licence="CC BY 4.0",
+        citation="Meszaros et al. 2024, A&A 688, A197 (arXiv:2407.10872)",
+        doi="10.17909/T95G68",
+        upstream_note=_BOSZ_RECOMPUTE_NOTE,
+        caveats=(*_BOSZ_LATEB_CAVEATS, _BOSZ_LATEB_BALMER_CAVEAT),
+        known_gaps=(),
+        # The download is the sum of the archive's file sizes on 2026-12-16; the cache is
+        # the built file, measured the same day.
+        download_mb=687.8,
+        cache_mb=51.4,
+    ),
+    "bosz2024-lateb-rvs": _Library(
+        name="bosz2024-lateb-rvs",
+        description=(
+            "BOSZ 2024 (ATLAS9, LTE) late-B in the Gaia RVS band, R = 20,000, "
+            "8350-8850 Angstrom, 10,000-16,000 K"
+        ),
+        source="bosz2024",
+        version="1",
+        wave_range=(8350.0, 8850.0),
+        medium="air",
+        label_names=("teff", "logg", "mh"),
+        axes=_BOSZ_LATEB_AXES,
+        fixed=_BOSZ_FIXED,
+        licence="CC BY 4.0",
+        citation="Meszaros et al. 2024, A&A 688, A197 (arXiv:2407.10872)",
+        doi="10.17909/T95G68",
+        upstream_note=_BOSZ_RECOMPUTE_NOTE,
+        caveats=(*_BOSZ_LATEB_CAVEATS, _BOSZ_LATEB_PASCHEN_CAVEAT, _BOSZ_RVS_MEDIUM_CAVEAT),
+        known_gaps=(),
+        # The two late-B entries share their raw shards, and the 28 at 10,000 K and
+        # log g 3.5-5.0 are those of the hot box.
+        download_mb=687.8,
+        cache_mb=4.9,
+    ),
     "bosz2024-cool-rvs": _Library(
         name="bosz2024-cool-rvs",
         description=(
@@ -1392,6 +1666,59 @@ _LIBRARIES: dict[str, _Library] = {
         # the built file.
         download_mb=185.0,
         cache_mb=1.6,
+    ),
+    "tlusty-bstar2006-r20000": _Library(
+        name="tlusty-bstar2006-r20000",
+        description=(
+            "TLUSTY BSTAR2006 (non-LTE) solar B stars, optical, R = 20,000, "
+            "4000-7000 Angstrom, 15,000-30,000 K"
+        ),
+        source="tlusty-bstar2006",
+        version="1",
+        wave_range=(4000.0, 7000.0),
+        medium="air",
+        label_names=("teff", "logg"),
+        axes=_TLUSTY_BSTAR_AXES,
+        fixed=_TLUSTY_BSTAR_FIXED,
+        licence=(
+            "Non-commercial, not-for-profit use; no redistribution without the authors' "
+            "prior authorization (TLUSTY copyright page, Hubeny & Lanz)"
+        ),
+        citation="Lanz & Hubeny 2007, ApJS 169, 83 (arXiv:astro-ph/0611891)",
+        doi=None,
+        upstream_note=_TLUSTY_UPSTREAM_NOTE,
+        caveats=(*_TLUSTY_BSTAR_CAVEATS, *_TLUSTY_BSTAR_OPTICAL_CAVEATS),
+        known_gaps=(),
+        # The download is the archive file; the cache is the built file, measured on
+        # 2026-12-17.
+        download_mb=359.1,
+        cache_mb=15.0,
+    ),
+    "tlusty-bstar2006-rvs": _Library(
+        name="tlusty-bstar2006-rvs",
+        description=(
+            "TLUSTY BSTAR2006 (non-LTE) solar B stars in the Gaia RVS band, R = 20,000, "
+            "8350-8850 Angstrom, 15,000-30,000 K"
+        ),
+        source="tlusty-bstar2006",
+        version="1",
+        wave_range=(8350.0, 8850.0),
+        medium="air",
+        label_names=("teff", "logg"),
+        axes=_TLUSTY_BSTAR_AXES,
+        fixed=_TLUSTY_BSTAR_FIXED,
+        licence=(
+            "Non-commercial, not-for-profit use; no redistribution without the authors' "
+            "prior authorization (TLUSTY copyright page, Hubeny & Lanz)"
+        ),
+        citation="Lanz & Hubeny 2007, ApJS 169, 83 (arXiv:astro-ph/0611891)",
+        doi=None,
+        upstream_note=_TLUSTY_UPSTREAM_NOTE,
+        caveats=(*_TLUSTY_BSTAR_CAVEATS, *_TLUSTY_BSTAR_RVS_CAVEATS),
+        known_gaps=(),
+        # The two entries share the archive file.
+        download_mb=359.1,
+        cache_mb=1.8,
     ),
     "pollux-ob-smc24": _Library(
         name="pollux-ob-smc24",
@@ -1615,6 +1942,16 @@ def load_library(path, *, label_names: Sequence[str] | None = None) -> SpectralL
     return _read_library(path, label_names)[0]
 
 
+# The continuum unit of the BOSZ 2024 and TLUSTY entries. Both grids store SYNSPEC output,
+# the Eddington flux H_lambda (BOSZ 2024 README; Lanz & Hubeny 2007), and at the nodes the
+# two share their continua agree to 0.95-0.99 (scripts/tlusty_bstar2006_checks.py).
+_EDDINGTON_FLUX = "upstream Eddington flux H_lambda, erg s-1 cm-2 A-1"
+# Caches of the BOSZ entries built before 2026-12-17 label the same continuum this way.
+# The arrays are the same, and the content digest does not cover meta, so the label is
+# corrected when such a file is read.
+_EARLIER_BOSZ_CONTINUUM_UNIT = "upstream BOSZ surface flux"
+
+
 def _read_library(
     path,
     label_names: Sequence[str] | None = None,
@@ -1656,6 +1993,8 @@ def _read_library(
         stored = {name: handle[name] for name in ("nodes", "normalized", "log_continuum", "wave")}
         medium = str(handle["medium"])
         meta = json.loads(str(handle["meta"]))
+    if meta.get("continuum_unit") == _EARLIER_BOSZ_CONTINUUM_UNIT:
+        meta["continuum_unit"] = _EDDINGTON_FLUX
     content = _arrays_digest(names, medium, stored) if digest else None
     arrays = {}
     for name in ("nodes", "normalized", "log_continuum", "wave"):
@@ -1953,7 +2292,7 @@ def ingest_bosz(
         "licence": lib.licence,
         "citation": lib.citation,
         "doi": lib.doi,
-        "continuum_unit": "upstream BOSZ surface flux",
+        "continuum_unit": _EDDINGTON_FLUX,
         "vmicro": fixed["vmicro"],
         "alpha": fixed["alpha"],
         "carbon": fixed["carbon"],
@@ -2016,6 +2355,254 @@ def _verify_declared_medium(library: SpectralLibrary, lib: _Library) -> None:
             "has moved -- BOSZ has done this once already, vacuum in 2017 and air in 2024 "
             "under one name. Do not override this; re-check the release notes."
         )
+
+
+# The BOSZ R = 20,000 products are sampled at a near-constant step of 2.1538e-5 in ln lambda
+# (6.46 km/s, 2.3 pixels per resolution element), measured on bosz2024_wave_r20000.txt. The
+# TLUSTY entries are sampled at the same density on an exactly uniform ln lambda grid.
+_TLUSTY_LN_STEP = 2.1538e-5
+# The intrinsic spectra (about 1.1 km/s per point) are interpolated onto this uniform
+# ln lambda step before the Gaussian is applied.
+_TLUSTY_FINE_KMS = 0.25
+# Large archive files are fetched in ranges of this many bytes, each retried on its own.
+_RANGE_BYTES = 16 * 2**20
+
+
+def _raw_tlusty_dir() -> Path:
+    return cache_dir() / "libraries" / "_raw" / "tlusty-bstar2006"
+
+
+def _tlusty_member(composition: str, teff: float, logg: float, vmicro: int, kind: int) -> str:
+    """The archive member of one model: ``kind`` 7 is the spectrum, 17 its continuum."""
+    return f"{composition}{round(teff):d}g{round(100 * logg):03d}v{int(vmicro)}.vis.{kind}.gz"
+
+
+def _fetch_pinned(pinned: _PinnedArchive, destination: Path, *, progress: bool) -> Path:
+    """Download a pinned archive file in byte ranges, then check its size and digest.
+
+    A file already in place is accepted only with the pinned size and digest. The transfer
+    is written to a temporary name unique to the call, in ranges of 16 MiB, each retried on
+    its own, so a connection lost late in a large file costs one range rather than the file.
+    A digest that differs from the pin raises, because the upstream bytes have changed.
+    """
+    if destination.is_file() and destination.stat().st_size == pinned.n_bytes:
+        if _sha256(destination) == pinned.sha256:
+            return destination
+        raise ValueError(
+            f"{destination} has the pinned size but not the pinned SHA-256 {pinned.sha256}. "
+            "Delete it to download it again."
+        )
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    tmp = _part_path(destination)
+    chunk = _RANGE_BYTES
+    try:
+        with tmp.open("wb") as handle:
+            for start in range(0, pinned.n_bytes, chunk):
+                stop = min(start + chunk, pinned.n_bytes)
+                handle.write(
+                    _with_retries(
+                        f"bytes {start}-{stop - 1} of {pinned.url}",
+                        lambda start=start, stop=stop: _fetch_range(pinned.url, start, stop),
+                    )
+                )
+                if progress:
+                    print(f"  {stop / 1e6:.0f}/{pinned.n_bytes / 1e6:.0f} MB")
+        digest = _sha256(tmp)
+        if digest != pinned.sha256:
+            raise ValueError(
+                f"{pinned.url} hashes to {digest}, not the pinned {pinned.sha256}. The "
+                "upstream file has changed; it is not ingested."
+            )
+        os.replace(tmp, destination)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return destination
+
+
+def _fetch_range(url: str, start: int, stop: int) -> bytes:
+    """Bytes ``start`` to ``stop - 1`` of ``url``; a short or unranged answer raises."""
+    request = urllib.request.Request(
+        url, headers={"User-Agent": _USER_AGENT, "Range": f"bytes={start}-{stop - 1}"}
+    )
+    with urllib.request.urlopen(request, timeout=120.0) as response:
+        if response.status != 206:
+            raise RuntimeError(
+                f"{url} answered a byte-range request with HTTP {response.status} rather "
+                "than 206, so the file cannot be fetched in parts"
+            )
+        body = response.read()
+    if len(body) != stop - start:
+        raise ConnectionError(f"truncated range: got {len(body)} bytes of {stop - start}")
+    return body
+
+
+def _read_tlusty_member(archive: tarfile.TarFile, name: str) -> tuple[np.ndarray, np.ndarray]:
+    """Wavelength (Angstrom) and Eddington flux of one gzipped two-column archive member."""
+    try:
+        member = archive.getmember(name)
+    except KeyError:
+        raise ValueError(f"{name} is not in the archive; the registry's box is wrong") from None
+    handle = archive.extractfile(member)
+    if handle is None:
+        raise ValueError(f"{name} is not a regular file in the archive")
+    # SYNSPEC writes E exponents; Fortran's D is accepted as well.
+    values = np.array(gzip.decompress(handle.read()).replace(b"D", b"E").split(), dtype=float)
+    if values.size % 2 or values.size < 32:
+        raise ValueError(
+            f"{name}: expected two columns (wavelength, flux), got {values.size} values. The "
+            "upstream format may have changed; re-check before trusting the ingest."
+        )
+    wave, flux = values[0::2], values[1::2]
+    if np.any(np.diff(wave) < 0.0) or not np.all(flux > 0.0):
+        raise ValueError(f"{name}: wavelengths must increase and fluxes be positive")
+    return wave, flux
+
+
+def _tlusty_to_grid(
+    spectrum: tuple[np.ndarray, np.ndarray],
+    continuum: tuple[np.ndarray, np.ndarray],
+    wave: np.ndarray,
+    resolution: float,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Normalize an intrinsic spectrum, convolve it to ``resolution``, sample it on ``wave``.
+
+    The continuum is interpolated linearly in log flux, the normalized spectrum is
+    interpolated onto a uniform ln lambda grid of :data:`_TLUSTY_FINE_KMS` and convolved
+    with a Gaussian of FWHM lambda/``resolution``, and both are then sampled on ``wave``.
+    Returns ``(normalized, log_continuum)``, the continuum as the upstream Eddington flux
+    ``H_lambda``.
+    """
+    line_wave, line_flux = spectrum
+    cont_wave, cont_flux = continuum
+    sigma_kms = C_KMS / (resolution * 2.0 * np.sqrt(2.0 * np.log(2.0)))
+    step = _TLUSTY_FINE_KMS / C_KMS
+    half = int(np.ceil(6.0 * sigma_kms / _TLUSTY_FINE_KMS))
+    margin = (half + 2) * step
+    ln_lo, ln_hi = np.log(wave[0]) - margin, np.log(wave[-1]) + margin
+    if np.exp(ln_lo) < line_wave[0] or np.exp(ln_hi) > line_wave[-1]:
+        raise ValueError(
+            f"the spectrum covers {line_wave[0]:.1f}-{line_wave[-1]:.1f} Angstrom, short of "
+            f"{np.exp(ln_lo):.1f}-{np.exp(ln_hi):.1f} needed for the band and its kernel"
+        )
+    log_cont = np.log(cont_flux)
+    normalized = line_flux / np.exp(np.interp(line_wave, cont_wave, log_cont))
+    fine_ln = np.arange(ln_lo, ln_hi + 0.5 * step, step)
+    fine = np.interp(np.exp(fine_ln), line_wave, normalized)
+    offsets = np.arange(-half, half + 1) * _TLUSTY_FINE_KMS
+    kernel = np.exp(-0.5 * (offsets / sigma_kms) ** 2)
+    smooth = np.convolve(fine, kernel / kernel.sum(), mode="same")
+    out = np.interp(np.log(wave), fine_ln, smooth)
+    return out, np.interp(wave, cont_wave, log_cont)
+
+
+def ingest_tlusty(
+    name: str = "tlusty-bstar2006-rvs",
+    *,
+    progress: bool = True,
+    keep_raw: bool = True,
+) -> SpectralLibrary:
+    """Build a TLUSTY BSTAR2006 library from its archive file, cut to the registry's band.
+
+    Downloads the composition's optical archive once (one tar of gzipped two-column files,
+    a spectrum and a continuum per model), checks it against the pinned size and SHA-256,
+    and reads the models of the registry's box from it without extracting anything to disk.
+    Each spectrum is divided by its continuum, convolved with a Gaussian of FWHM
+    lambda/20,000 and sampled on a uniform ln lambda grid at the pixel density of the BOSZ
+    R = 20,000 products. The continuum is stored as the files give it, the Eddington flux
+    ``H_lambda``, which is also the quantity of the BOSZ 2024 continuum: at 15,000 and
+    16,000 K, where the two grids overlap, the TLUSTY continuum is 0.95-0.99 of the BOSZ
+    one (measured by ``scripts/tlusty_bstar2006_checks.py``), so light ratios between a
+    TLUSTY and a BOSZ component are consistent.
+
+    The medium is measured from the assembled spectra with :func:`line_core_medium` and
+    checked against the registry's declaration, as for BOSZ.
+
+    The grid's terms allow non-commercial use and forbid redistribution without the
+    authors' permission; see :func:`library_info`.
+
+    References
+    ----------
+    Lanz, T., & Hubeny, I. 2007, ApJS, 169, 83
+    """
+    lib = _lookup_library(name)
+    if lib.source != "tlusty-bstar2006":
+        raise ValueError(f"{name!r} is not a TLUSTY library; its source is {lib.source!r}")
+    fixed = lib.fixed
+    composition, vmicro = str(fixed["composition"]), int(fixed["vmicro"])
+    resolution = float(fixed["resolution"])
+    pinned = _TLUSTY_ARCHIVES[(composition, vmicro)]
+    raw = _raw_tlusty_dir() / Path(pinned.url).name
+    if progress:
+        print(
+            f"albireo: building {name!r} from TLUSTY BSTAR2006 ({composition}, "
+            f"{vmicro} km/s).\n"
+            f"  terms: {lib.licence}\n"
+            f"  {pinned.n_bytes / 1e6:.0f} MB archive from the Internet Archive into "
+            f"{raw.parent} (reused if present)"
+        )
+    _fetch_pinned(pinned, raw, progress=progress)
+
+    lo, hi = lib.wave_range
+    n_pix = int(np.floor(np.log(hi / lo) / _TLUSTY_LN_STEP)) + 1
+    wave = lo * np.exp(_TLUSTY_LN_STEP * np.arange(n_pix))
+    nodes = [(teff, logg) for teff in lib.axes["teff"] for logg in lib.axes["logg"]]
+    normalized = np.empty((len(nodes), wave.size), dtype=np.float64)
+    log_continuum = np.empty_like(normalized)
+    with tarfile.open(raw) as archive:
+        for row, (teff, logg) in enumerate(nodes):
+            spectrum = _read_tlusty_member(
+                archive, _tlusty_member(composition, teff, logg, vmicro, 7)
+            )
+            continuum = _read_tlusty_member(
+                archive, _tlusty_member(composition, teff, logg, vmicro, 17)
+            )
+            normalized[row], log_continuum[row] = _tlusty_to_grid(
+                spectrum, continuum, wave, resolution
+            )
+            if progress and ((row + 1) % 32 == 0 or row + 1 == len(nodes)):
+                print(f"  {row + 1}/{len(nodes)} models")
+
+    meta = {
+        "grid": name,
+        "source": "TLUSTY BSTAR2006 (Lanz & Hubeny 2007), Internet Archive capture",
+        "root": pinned.url,
+        "archive_sha256": pinned.sha256,
+        "resolution": int(resolution),
+        "resolution_note": (
+            "intrinsic upstream spectra convolved at ingest with a Gaussian of FWHM "
+            "lambda/resolution"
+        ),
+        "ln_lambda_step": _TLUSTY_LN_STEP,
+        "version": lib.version,
+        "retrieved": _today(),
+        "upstream_note": lib.upstream_note,
+        "licence": lib.licence,
+        "citation": lib.citation,
+        "doi": lib.doi,
+        "continuum_unit": _EDDINGTON_FLUX,
+        "composition": composition,
+        "mh": float(fixed["mh"]),
+        "helium": "He/H = 0.1 by number",
+        "vmicro": vmicro,
+        "caveats": list(lib.caveats),
+        "n_requested": len(nodes),
+        "n_missing": 0,
+        "n_filled": 0,
+        "n_dropped": 0,
+    }
+    library = SpectralLibrary(
+        label_names=lib.label_names,
+        nodes=np.asarray(nodes, dtype=np.float64),
+        normalized=normalized,
+        log_continuum=log_continuum,
+        wave=wave,
+        medium=lib.medium,
+        meta=meta,
+    )
+    _verify_declared_medium(library, lib)
+    if not keep_raw:
+        raw.unlink(missing_ok=True)
+    return library
 
 
 def ingest_pollux(archive_path, name: str = "pollux-ob-smc24") -> SpectralLibrary:
@@ -2109,6 +2696,8 @@ def fetch_library(
 
     if lib.source == "bosz2024":
         library = ingest_bosz(name, jobs=jobs, progress=progress)
+    elif lib.source == "tlusty-bstar2006":
+        library = ingest_tlusty(name, progress=progress)
     elif lib.source == "pollux":
         ingest_pollux(None, name)  # raises with the manual instructions
         raise AssertionError("unreachable")  # pragma: no cover

@@ -1,10 +1,10 @@
 # Synthetic spectral libraries
 
-A library is a published grid of synthetic spectra (BOSZ, POLLUX, PHOENIX) reduced to the
-four quantities a label fit needs: the node labels, the normalized flux at each node, the
-continuum at each node, and the wavelength scale on which they are defined. albireo reads
-grids computed elsewhere and stores their citations. It contains no line list and no
-radiative transfer.
+A library is a published grid of synthetic spectra (BOSZ, TLUSTY, POLLUX, PHOENIX) reduced
+to the four quantities a label fit needs: the node labels, the normalized flux at each
+node, the continuum at each node, and the wavelength scale on which they are defined.
+albireo reads grids computed elsewhere and stores their citations. It contains no line
+list and no radiative transfer.
 
 Two requirements are stricter than usual, because the alternative in each case fails
 without warning.
@@ -74,6 +74,7 @@ and otherwise `meta["resolution"]`, which `ingest_bosz` records:
 | source | `resolving_power` |
 |---|---|
 | `fetch_library` / `ingest_bosz`, the `bosz2024-*` entries | 20,000, or 50,000 for the two `-r50000` entries, preserved through the cache, `wave_range=`, `sliced`, `in_medium` and `resampled_to` |
+| `fetch_library` / `ingest_tlusty`, the `tlusty-bstar2006-*` entries | 20,000: the intrinsic upstream spectra are convolved to it at ingest, and `meta["resolution"]` records it |
 | `pollux-ob-smc24`, built manually (`ingest_pollux` raises) | `None` unless the builder sets `meta["resolving_power"]`, which it should |
 | `albireo.simulate.synthetic_library` and any library declaring neither key | `None`: an intrinsic grid |
 
@@ -89,7 +90,9 @@ import albireo as ab
 
 ab.library_names()
 # ['bosz2024-cool-rvs', 'bosz2024-fgk-r20000', 'bosz2024-fgk-r50000', 'bosz2024-fgk-rvs',
-#  'bosz2024-hot-r20000', 'bosz2024-hot-r50000', 'bosz2024-hot-rvs', 'pollux-ob-smc24']
+#  'bosz2024-hot-r20000', 'bosz2024-hot-r50000', 'bosz2024-hot-rvs',
+#  'bosz2024-lateb-r20000', 'bosz2024-lateb-rvs', 'pollux-ob-smc24',
+#  'tlusty-bstar2006-r20000', 'tlusty-bstar2006-rvs']
 
 ab.library_info("bosz2024-fgk-r20000")["licence"]   # check the licence before downloading
 library = ab.fetch_library("bosz2024-fgk-r20000")   # ~621 MB once, ~51 MB cached
@@ -109,17 +112,25 @@ be a silent failure.
 | `bosz2024-hot-r20000` | BOSZ 2024, MARCS + ATLAS9, R = 20,000 | Teff 7000–10,000 K (250 K), log g 3.5–5 (0.5), [M/H] −1→+0.5 | 4000–7000 Å | 364, all published |
 | `bosz2024-hot-r50000` | BOSZ 2024, MARCS + ATLAS9, R = 50,000 | as `bosz2024-hot-r20000` | 4000–7000 Å | 364, all published |
 | `bosz2024-hot-rvs` | the same nodes | as above | 8350–8850 Å, the Gaia RVS window | 364, all published |
+| `bosz2024-lateb-r20000` | BOSZ 2024, ATLAS9, R = 20,000, LTE | Teff 10,000–16,000 K (500 K), log g 3–5 (0.5), [M/H] −1→+0.5 | 4000–7000 Å | 455, all published |
+| `bosz2024-lateb-rvs` | the same nodes | as above | 8350–8850 Å, the Gaia RVS window | 455, all published |
+| `tlusty-bstar2006-r20000` | TLUSTY BSTAR2006, non-LTE, solar, convolved to R = 20,000 | Teff 15,000–30,000 K (1000 K), log g 3–4.75 (0.25), [M/H] = 0 fixed | 4000–7000 Å | 128, all present |
+| `tlusty-bstar2006-rvs` | the same nodes | as above | 8350–8850 Å, the Gaia RVS window | 128, all present |
 | `pollux-ob-smc24` | POLLUX, CMFGEN, non-LTE | Teff 23–55 kK, log g 2.5–4.5, [M/H] = −0.73 fixed | 3850–4650 Å | 915 |
 
-Both upstream grids, BOSZ 2024 (Mészáros et al. 2024) and POLLUX (Palacios et al. 2010),
-are CC BY 4.0, and `library_info` gives the citation each one requires.
+BOSZ 2024 (Mészáros et al. 2024) and POLLUX (Palacios et al. 2010) are CC BY 4.0. TLUSTY
+BSTAR2006 (Lanz & Hubeny 2007) is not: its terms allow non-commercial use and forbid
+redistribution without the authors' permission (see the section on it below).
+`library_info` gives the terms and the citation of each.
 
 **BOSZ builds automatically; POLLUX does not.** BOSZ's URLs on MAST are deterministic, so
 `ingest_bosz` constructs them, downloads the shards in parallel, keeps the raw files so that
 another band can be cut without a new download, and slices to the registered band. POLLUX
 serves its collections through a form that posts to `/download/`, so there is no stable URL
 to fetch. `ingest_pollux` raises an error stating this rather than parsing a file format
-that has not been examined.
+that has not been examined. TLUSTY BSTAR2006 is one archive file per composition, which
+`ingest_tlusty` fetches, checks against a pinned size and SHA-256, and reads without
+extracting it.
 
 **Integrity of a cached build.** A cached build is verified on every load against a digest
 taken over the arrays. The digest is therefore reproducible across machines and independent
@@ -237,6 +248,167 @@ ab.library_info("bosz2024-hot-rvs")["caveats"]   # the same statements, beside t
 One run uses one library, so a benchmark or a pipeline configuration selects the box that
 matches its sample. `python scripts/gaia_rvs_benchmark.py --library bosz2024-hot-rvs`
 includes the catalogue systems above 7000 K and leaves out the cool ones.
+
+## Above 10,000 K: the late-B box
+
+`bosz2024-lateb-rvs` and `bosz2024-lateb-r20000` continue the hot box from 10,000 K to
+16,000 K, the top of BOSZ 2024. Mészáros et al. (2024) end the grid there because ATLAS9
+has no NLTE. Both entries request the same 455 nodes: Teff 10,000 to 16,000 K in 500 K
+steps, log g 3.0 to 5.0 in 0.5 dex, and [M/H] −1.0 to +0.5 in 0.25 dex. BOSZ publishes
+250 K steps below 12,000 K and 500 K steps above, so every second node is taken below
+12,000 K and the temperature axis is uniform, as the Catmull-Rom weights require. Above
+12,000 K BOSZ publishes no gravity below 3.0, which sets the lower edge of a complete box.
+All 455 nodes are published, all are ATLAS9, and the bottom row is the top row of the hot
+box, so the two boxes meet at 10,000 K in one model family. The shards total 687.8 MB, and
+the caches are 4.9 MB for the RVS slice and 51.4 MB for the optical.
+
+```python
+library = ab.fetch_library("bosz2024-lateb-rvs")   # ~688 MB once, ~5 MB cached
+```
+
+**Interpolation error.** `crossval_library` holds out every second node on each axis of five
+or more values, so the temperature step doubles to 1000 K and the log g step to 1.0 dex. The
+rms error in normalized flux is 0.21% in the RVS band and 0.093% in the optical for the
+cubic, against 0.30% and 0.15% for the linear interpolant. It is largest at 10,000 to
+11,000 K (0.30% to 0.34% in the RVS band), where the metal lines still change fastest with
+temperature, and falls to 0.13% to 0.16% above 14,000 K. These are errors at twice the
+box's spacing, so the error at the box's own nodes is smaller. The script
+`scripts/bosz_lateb_checks.py` prints these numbers and the line measurements below.
+
+**The Paschen series fills the RVS band.** From 10,000 to 16,000 K at log g 4.0 the depth
+of Ca II 8542 falls from 0.45 to 0.16, while P13 falls only from 0.28 to 0.16 and P12 from
+0.33 to 0.20. Ca II 8498, 8542 and 8662 lie within 4.5 Å of P16, P15 and P13, so a velocity
+from this band is a hydrogen-line velocity. The Stark wings of neighbouring members meet:
+no pixel of `RVS_BAND` is within 1% of the continuum at 10,000, 12,000, 14,000 or
+16,000 K, the flux between members peaks at 0.96 to 0.99, and the mean depth of the band
+is 8.6% at 10,000 K and 4.7% at 16,000 K. Any continuum correction on the scale of the band
+removes part of these wings, and the wings carry log g.
+
+**The Balmer wings are wider than the default renormalization knots.** In the optical,
+H-delta to H-alpha stay 1% below the continuum to 31–37 Å from their centres at
+16,000 K and to 47–63 Å at 10,000 K. `Fit.renormalize_epochs` places its knots every
+12 Å by default. In a closed loop on two simulated late-B pairs at 4280–4520 Å and
+R = 10,000 (`scripts/bosz_lateb_closed_loop.py`), the correction applied to exactly
+normalized epochs moved the fitted log g up to 0.205 dex from the truth, against at most
+0.013 dex without it. Excluding H-gamma to 50 Å still left 0.090 dex, while knots every
+100 Å (`scale_angstrom=100`) left at most 0.008 dex. Such epochs should be renormalized
+with knots wider than the wings, or not at all.
+
+**Everything is LTE.** BOSZ 2024 combines ATLAS9 atmospheres with Synspec spectra computed
+through Synple. The published non-LTE studies of B stars at these temperatures find the
+hydrogen wings close to LTE at log g of 3.5 and above, with LTE placing log g slightly
+high. They find He I 5876 and 6678 not reproducible in LTE from about 15,000 K, Mg II
+4481 strengthened by non-LTE (abundance corrections of −0.16 to −0.36 dex at 10,400 to
+17,500 K; Alexeeva et al. 2018), the non-LTE corrections of Si II 6347 and 6371 changing
+sign near 13,000 to 14,000 K (Mashonkina 2020), and Ca II overionized above about 9000 K
+(Sitnova et al. 2018), so an [M/H] that follows the triplet comes out low. No non-LTE grid
+covers 10,000 to 15,000 K on a regular grid: the TLUSTY B-star grid and the PoWR OB grids
+begin at 15,000 K, and the POLLUX OB grids at 23,000 K. Where the box overlaps the TLUSTY
+entries of the next section, at 15,000 and 16,000 K, their non-LTE spectra fitted with
+this box come out 0.19–0.28 dex high in log g in the optical and 746–2163 K cool in the
+RVS band. `library_info(name)["caveats"]` gives these statements with the numbers above.
+
+**Closed loop.** `scripts/bosz_lateb_closed_loop.py` simulates three late-B SB2s from the
+box (12,300 to 15,800 K, v sin i 100 to 250 km/s, P = 4.5 d), disentangles them and fits
+their labels in the epoch comparison. In the optical (4280–4520 Å, R = 10,000, S/N 150,
+20 epochs), a fit in the right basin recovers Teff to 50 K and log g to 0.013 dex, and the
+label fit's Chebyshev nuisance changes log g by at most 0.005 dex. The disentangled
+component spectra exchange smooth flux, and with it the fainter star's wings, as a near
+constant that cancels in the composite. An equivalent width or a template comparison on
+one component alone is therefore biased, while the epoch comparison is not. For one pair,
+whose 250 km/s primary carries 79% of the light, the default semi-amplitude scan chose a
+basin of lower posterior density than the one around the truth. In the RVS band (the DR4
+epoch product, 36 transits, S/N 80) none of the three pairs was disentangled. The two
+stars' broad hydrogen profiles largely cancel in the composite as they move in antiphase,
+and for one pair the posterior prefers a single static spectrum to the true orbit. That
+limit lies in the epochs, not in the library.
+
+## Above 15,000 K: the non-LTE BSTAR2006 entries
+
+`tlusty-bstar2006-rvs` and `tlusty-bstar2006-r20000` are the solar, 2 km/s set of the
+TLUSTY B-star grid (Lanz & Hubeny 2007): non-LTE, line-blanketed, plane-parallel and
+hydrostatic atmospheres from TLUSTY 201 with spectra from SYNSPEC 48, at the composition of
+Grevesse & Sauval (1998) with He/H = 0.1 by number. The box is the largest rectangle of
+that set: Teff 15,000 to 30,000 K in 1000 K steps and log g 3.0 to 4.75 in 0.25 dex, 128
+models, all present in the archive. The grid's lower gravity edge rises from 1.75 at
+15,000 K to 3.00 at 29,000 and 30,000 K, which sets the floor of the box. There is one
+composition, so the entries have no metallicity axis, and the label fit holds [M/H] at 0,
+its default when no library has the axis. The atmospheres have no wind, so supergiants and
+emission-line stars are outside the model.
+
+**Source and terms.** The authors' site has served no grid since at least May 2026.
+`ingest_tlusty` therefore fetches the composition's archive file (`BGvispec_v2.tar`,
+359.1 MB) from the Internet Archive's capture of 2020-12-29, in byte ranges of 16 MiB that
+are retried one by one, and accepts it only with the size and SHA-256 recorded in the
+registry. The TLUSTY copyright page allows non-commercial, not-for-profit use and forbids
+redistribution without the authors' prior authorization; it is written for the codes, and
+no separate statement for the grids was found. albireo does not redistribute the grid. Each
+machine downloads the archive, and neither the archive nor the built cache should be shared
+beyond the group that uses it without the authors' permission. The build prints the terms.
+
+```python
+ab.library_info("tlusty-bstar2006-rvs")["licence"]
+library = ab.fetch_library("tlusty-bstar2006-rvs")   # ~359 MB once, ~2 MB cached
+```
+
+**Ingest.** The upstream spectra are intrinsic, sampled irregularly at a λ/Δλ of about
+270,000. Each is divided by its continuum file, convolved with a Gaussian of FWHM
+λ/20,000 and sampled on a uniform ln λ grid at the pixel density of the BOSZ R = 20,000
+products, so the entries declare `resolving_power` 20,000, as the BOSZ entries do. The
+continuum is stored as the files give it, the Eddington flux H<sub>λ</sub>, which is also
+the quantity of the BOSZ 2024 continuum (both are SYNSPEC output). At 15,000 and 16,000 K
+the TLUSTY continuum is 0.95–0.97 of the BOSZ one in the optical and 0.97–0.99 in the RVS
+band, so a fit that combines a BOSZ and a TLUSTY component has consistent light ratios. The
+wavelengths are on the air scale, which `line_core_medium` checks at each build of the
+optical entry. The caches are 1.8 MB for the RVS slice and 15.0 MB for the optical.
+
+**Interpolation error.** At doubled spacing (2000 K, 0.5 dex) `crossval_library` gives an
+rms error in normalized flux of 0.061% in the RVS band and 0.075% in the optical for the
+cubic, against 0.093% and 0.11% for the linear interpolant. Per held-out temperature it is
+0.033–0.086% in the RVS band from 15,000 to 28,000 K and 0.020–0.041% in the optical from
+15,000 to 21,000 K, and it rises to 0.15% and 0.22% at 29,000 K. The largest optical error,
+9.7%, is in the core of He I 6678 at 29,000 K and log g 3.25, the hot, low-gravity corner
+of the box, where the lines change fastest with the labels.
+
+**Lines.** The Paschen series fills the RVS band at these temperatures as well: at log g
+4.0 no pixel of the band is within 1% of the continuum at 15,000, 18,000, 20,000, 25,000 or
+30,000 K, and from 15,000 to 30,000 K the depth of Ca II 8542 falls from 0.22 to 0.04 and
+that of P13 from 0.21 to 0.07. Ca is not among the explicit, non-LTE species of BSTAR2006
+(Lanz & Hubeny 2007, Sect. 3), so the Ca II triplet here does not carry the non-LTE
+overionization of Ca II. In the optical the Balmer wings stay 1% below the continuum to
+34–42 Å from their centres at 15,000 K and 18.6–19.5 Å at 30,000 K (log g 4.0), wider at
+every temperature measured than the default knots of 12 Å of `Fit.renormalize_epochs`.
+
+**Against the LTE box.** At 15,000 and 16,000 K the BOSZ late-B box and these entries
+overlap (log g 3.0–4.5, [M/H] 0). The normalized spectra differ by 0.79–1.17% rms in the
+optical and 2.5–3.0% in the RVS band. In the optical the He I lines are stronger in
+non-LTE: at 15,000 K and log g 4.0 the central depth of He I 5876 is 0.47 against 0.33 in
+LTE, that of He I 6678 0.34 against 0.22, and that of Mg II 4481 0.58 against 0.49. In the
+RVS band the non-LTE spectra absorb more, with a mean depth of the band of 5.8–6.9% against
+3.4–4.4%. Each family was fitted to the other's spectra with an additive Chebyshev of order
+2 and no rotation. The non-LTE spectra at 15,000 K, fitted with the LTE box, come out
+0.19–0.28 dex high in log g and 350 K to the top of the box hot in the optical, and
+746–2163 K cool in the RVS band. The LTE spectra at 16,000 K, fitted with the non-LTE
+entries, come out 0.22–0.27 dex low in log g in the optical, with Teff at or near the
+bottom of the box, and 95–1152 K hot in the RVS band. The comparison does not separate
+non-LTE from the families' other differences (codes, atomic data, solar mixture), but it
+bounds what the choice of grid does to the labels near 15,000 K. From 15,000 K up, where
+the non-LTE studies cited in the previous section find He I 5876 and 6678 not
+reproducible in LTE, these entries are the preferable model. `python
+scripts/tlusty_bstar2006_checks.py --out <dir> --cross-fits` prints every number of this
+section.
+
+**Closed loop.** `python scripts/bosz_lateb_closed_loop.py --library tlusty --band optical
+--out <dir>` simulates an early-B pair from these entries (23,500 K, log g 3.95 and v sin i 150 km/s with 17,300 K,
+4.20 and 90 km/s; 85% and 15% of the light; P = 4.5 d) in the optical set-up of the
+late-B loop (4280–4520 Å, R = 10,000, S/N 150, 20 epochs). The disentangling recovers K1
+to +0.52% and K2 to −4.10%, after 250 steps without meeting its convergence test, as in
+the late-B runs. The label fit recovers Teff to 54 K and 37 K and log g to 0.001 and
+0.011 dex, within 1.7 posterior standard deviations, and the light fractions to 0.004.
+The secondary's v sin i comes out 6.0 km/s high (3.2 standard deviations). The 8.2 km/s
+error in K2 displaces its lines in the epochs and could produce this broadening; that
+was not tested. The disentangled secondary loses most of its equivalent width in the
+window (11.70 to 1.38 Å) to the same exchange of smooth flux as in the late-B pairs.
 
 The theory is in [§9.3](../math.md#93-interpolation-of-the-spectral-grid).
 

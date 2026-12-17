@@ -14,8 +14,11 @@ and the air/vacuum measurement is exercised on spectra built with a known conven
 import dataclasses
 import gc
 import gzip
+import hashlib
 import io
+import json
 import os
+import tarfile
 import urllib.error
 from pathlib import Path
 
@@ -984,6 +987,8 @@ def test_the_registry_lists_what_it_can_build():
     assert "bosz2024-fgk-r20000" in names
     assert {"bosz2024-hot-r20000", "bosz2024-hot-rvs"} <= set(names)
     assert {"bosz2024-fgk-r50000", "bosz2024-hot-r50000"} <= set(names)
+    assert {"bosz2024-lateb-r20000", "bosz2024-lateb-rvs"} <= set(names)
+    assert {"tlusty-bstar2006-r20000", "tlusty-bstar2006-rvs"} <= set(names)
     assert names == sorted(names)
 
 
@@ -1203,6 +1208,335 @@ def test_every_node_the_hot_box_requests_is_published():
     assert stem.format("-1.00") in published
 
 
+LATEB_SHARDS = Path(__file__).resolve().parent / "data" / "bosz2024_lateb_shards.txt"
+
+
+@pytest.mark.parametrize("name", ["bosz2024-lateb-rvs", "bosz2024-lateb-r20000"])
+def test_the_late_b_box_is_registered_as_the_archive_publishes_it(name):
+    """Both late-B entries have the same 455 nodes and the same shards, in two bands.
+
+    The numbers are the archive's, measured on its indexes and by one HEAD request per node
+    on 2026-12-16, so this test detects a silent change to the registered box. The
+    statements a user must read beside a number from the box are in its caveats: that it
+    is LTE, the crossvalidated interpolation error, and the hydrogen lines of its band.
+    """
+    entry = lib_mod._LIBRARIES[name]
+    assert entry.name == name
+    assert entry.source == "bosz2024" and entry.medium == "air"
+    assert entry.axes is lib_mod._BOSZ_LATEB_AXES
+    assert entry.fixed is lib_mod._BOSZ_FIXED
+    assert set(entry.axes) == set(entry.label_names)
+
+    info = ab.library_info(name)
+    assert info["n_nodes"] == 455
+    assert info["axes"]["teff"] == [float(t) for t in range(10000, 16001, 500)]
+    assert info["axes"]["logg"] == [3.0, 3.5, 4.0, 4.5, 5.0]
+    assert info["axes"]["mh"] == [-1.0, -0.75, -0.5, -0.25, 0.0, 0.25, 0.5]
+    assert info["known_gaps"] == []
+    assert info["download_mb"] == 687.8
+    rvs = name.endswith("rvs")
+    assert info["cache_mb"] == (4.9 if rvs else 51.4)
+    assert info["wave_range"] == ((8350.0, 8850.0) if rvs else (4000.0, 7000.0))
+    assert info["licence"] == "CC BY 4.0" and info["doi"] == "10.17909/T95G68"
+    caveats = info["caveats"]
+    assert any(c.startswith("Everything is LTE") and "16,000 K" in c for c in caveats)
+    # The crossvalidated error of both builds, measured by scripts/bosz_lateb_checks.py.
+    crossval = next(c for c in caveats if "crossval_library" in c)
+    assert "1000 K" in crossval and "0.21%" in crossval and "0.093%" in crossval
+    assert any("Paschen" in c for c in caveats) is rvs
+    assert any("Balmer" in c for c in caveats) is not rvs
+    # Only the RVS entry is used with a vacuum-scale instrument.
+    assert any("in_medium('vacuum')" in c for c in caveats) is rvs
+
+
+def test_every_node_the_late_b_box_requests_is_published():
+    """The 455 names the box would fetch are in the archive index harvested 2026-12-16.
+
+    The listing holds every published metallicity over 10,000-16,000 K from log g 2.5 up.
+    It also records the two facts the axes rest on: the grid steps by 250 K up to
+    12,000 K, of which the box takes every second node, and log g 2.5 stops at 12,000 K,
+    so that 3.0 is the lowest gravity at which a box can reach 16,000 K.
+    """
+    lines = LATEB_SHARDS.read_text(encoding="utf-8").splitlines()
+    published = {line for line in lines if line and not line.startswith("#")}
+    assert len(published) == 1316
+
+    axes = lib_mod._BOSZ_LATEB_AXES
+    requested = {
+        lib_mod._bosz_filename(teff, logg, mh, **lib_mod._BOSZ_FIXED)
+        for teff in axes["teff"]
+        for logg in axes["logg"]
+        for mh in axes["mh"]
+    }
+    assert len(requested) == 455
+    assert requested <= published, sorted(requested - published)[:5]
+
+    stem = "bosz2024_ap_t{}_g{}_m+0.00_a+0.00_c+0.00_v2_r20000_resam.txt.gz"
+    assert stem.format(10250, "+4.0") in published  # published, and skipped by the box
+    assert stem.format(12000, "+2.5") in published
+    assert stem.format(12500, "+2.5") not in published
+
+
+def test_the_late_b_box_continues_the_hot_box_in_one_model_family():
+    """Its bottom node is the hot box's top node, and every node is ATLAS9.
+
+    The hot box crosses the MARCS/ATLAS9 seam at 8125 K. The late-B box lies wholly above
+    it, so no stencil in it mixes the two codes and it carries no seam caveat.
+    """
+    hot, lateb = lib_mod._BOSZ_HOT_AXES, lib_mod._BOSZ_LATEB_AXES
+    assert lateb["teff"][0] == hot["teff"][-1] == 10000.0
+    assert lateb["teff"][-1] == 16000.0  # the top of the grid
+    assert lateb["mh"] == hot["mh"]
+    assert set(hot["logg"]) < set(lateb["logg"])
+    families = {lib_mod._bosz_atmosphere(t, g) for t in lateb["teff"] for g in lateb["logg"]}
+    assert families == {"ap"}
+    for name in ("bosz2024-lateb-rvs", "bosz2024-lateb-r20000"):
+        assert not any("MARCS/ATLAS9" in c for c in ab.library_info(name)["caveats"])
+
+
+def test_the_late_b_box_names_what_its_top_does_against_the_non_lte_grid():
+    """Where it overlaps BSTAR2006 the box states the label offsets the choice causes."""
+    for name in ("bosz2024-lateb-rvs", "bosz2024-lateb-r20000"):
+        caveats = ab.library_info(name)["caveats"]
+        overlap = next(c for c in caveats if "tlusty-bstar2006" in c)
+        assert "0.19-0.28 dex high in log g" in overlap
+        assert "746-2163 K cool in the RVS band" in overlap
+    assert lib_mod._TLUSTY_BSTAR_AXES["teff"][0] == 15000.0
+    assert lib_mod._BOSZ_LATEB_AXES["teff"][-1] == 16000.0
+
+
+TLUSTY_MEMBERS = (
+    Path(__file__).resolve().parent / "data" / "tlusty_bstar2006_BGvispec_v2_members.txt"
+)
+
+
+@pytest.mark.parametrize("name", ["tlusty-bstar2006-rvs", "tlusty-bstar2006-r20000"])
+def test_the_bstar2006_box_is_registered_as_the_archive_holds_it(name):
+    """16 temperatures by 8 gravities at one composition, with its terms and its source."""
+    info = ab.library_info(name)
+    assert info["source"] == "tlusty-bstar2006"
+    assert info["label_names"] == ("teff", "logg")
+    assert info["axes"]["teff"] == [float(t) for t in range(15000, 30001, 1000)]
+    assert info["axes"]["logg"] == pytest.approx([3.0 + 0.25 * i for i in range(8)])
+    assert info["n_nodes"] == 128
+    assert info["fixed"] == {"mh": 0.0, "composition": "BG", "vmicro": 2, "resolution": 20000}
+    assert info["medium"] == "air"
+    assert info["download_mb"] == pytest.approx(359.1)
+    assert "Non-commercial" in info["licence"] and "redistribution" in info["licence"]
+    assert "Lanz & Hubeny 2007" in info["citation"]
+    rvs = name.endswith("rvs")
+    assert info["cache_mb"] == (1.8 if rvs else 15.0)
+    caveats = " ".join(info["caveats"])
+    for phrase in ("Internet Archive", "Non-LTE", "Fixed", "FWHM lambda/20,000"):
+        assert phrase in caveats, phrase
+    # The crossvalidated error and the comparison with the LTE box, measured by
+    # scripts/tlusty_bstar2006_checks.py.
+    crossval = next(c for c in info["caveats"] if c.startswith("crossval_library"))
+    assert "2000 K, 0.5 dex" in crossval
+    assert ("0.061%" if rvs else "0.075%") in crossval
+    assert ("bosz2024-lateb-rvs" if rvs else "bosz2024-lateb-r20000") in caveats
+    assert ("Paschen" in caveats) is rvs
+    assert ("Balmer" in caveats) is not rvs
+    pinned = lib_mod._TLUSTY_ARCHIVES[("BG", 2)]
+    assert pinned.n_bytes == 359_065_600
+    assert pinned.url.endswith("/Tlusty2002/database/BGvispec_v2.tar")
+    assert "web.archive.org/web/20201229054924id_/" in pinned.url
+
+
+def test_every_node_the_bstar2006_box_requests_is_in_the_archive():
+    """Both files of the 128 models are members of the archive, read on 2026-12-17.
+
+    The listing also records the edge the box rests on: log g 3.0 is the lowest gravity
+    present at every temperature (it starts at 1.75 at 15,000 K and at 3.00 at 30,000 K).
+    """
+    lines = TLUSTY_MEMBERS.read_text(encoding="utf-8").splitlines()
+    members = {line for line in lines if line and not line.startswith("#")}
+    assert len(members) == 326  # 163 models, a spectrum and a continuum each
+
+    axes = lib_mod._TLUSTY_BSTAR_AXES
+    requested = {
+        lib_mod._tlusty_member("BG", teff, logg, 2, kind)
+        for teff in axes["teff"]
+        for logg in axes["logg"]
+        for kind in (7, 17)
+    }
+    assert len(requested) == 256
+    assert requested <= members, sorted(requested - members)[:5]
+    assert "BG15000g175v2.vis.7.gz" in members
+    assert "BG30000g300v2.vis.7.gz" in members
+    assert "BG30000g275v2.vis.7.gz" not in members
+
+
+def test_the_bstar2006_axes_are_uniform_for_the_cubic():
+    for label, values in lib_mod._TLUSTY_BSTAR_AXES.items():
+        steps = np.diff(np.asarray(values, dtype=float))
+        np.testing.assert_allclose(steps, steps[0], rtol=0.0, atol=1e-9, err_msg=label)
+
+
+_LINE_CENTRE = 5050.0
+_LINE_SIGMA_KMS = 10.0
+_LINE_DEPTH = 0.5
+
+
+def _fake_tlusty_member(wave, flux):
+    """Two whitespace columns with E exponents, gzipped: the BSTAR2006 member layout."""
+    buffer = io.BytesIO()
+    with gzip.GzipFile(fileobj=buffer, mode="wb") as handle:
+        np.savetxt(handle, np.column_stack([wave, flux]), fmt="%12.5f %14.5E")
+    return buffer.getvalue()
+
+
+def _fake_tlusty_archive(nodes, composition="BG", vmicro=2):
+    """A tar of one spectrum and one continuum per node, with a single Gaussian line.
+
+    The spectra are sampled irregularly at about 270,000 per Angstrom ratio, as upstream,
+    and the continuum on a coarse grid of its own. The line is the same at every node; the
+    continuum level scales with the node index so that the rows can be told apart.
+    """
+    rng = np.random.default_rng(3)
+    steps = (4900.0 / 270000.0) * (0.5 + rng.random(20000))
+    wave = 4900.0 + np.cumsum(steps)
+    wave = wave[wave < 5200.0]
+    cont_wave = np.linspace(4890.0, 5210.0, 300)
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w") as archive:
+        for index, (teff, logg) in enumerate(nodes):
+            level = 1e7 * (1.0 + index)
+            continuum = level * (1.0 + 1e-4 * (cont_wave - 5000.0))
+            velocity = (wave - _LINE_CENTRE) / _LINE_CENTRE * 299_792.458
+            line = 1.0 - _LINE_DEPTH * np.exp(-0.5 * (velocity / _LINE_SIGMA_KMS) ** 2)
+            flux = level * (1.0 + 1e-4 * (wave - 5000.0)) * line
+            for kind, payload in (
+                (7, _fake_tlusty_member(wave, flux)),
+                (17, _fake_tlusty_member(cont_wave, continuum)),
+            ):
+                info = tarfile.TarInfo(
+                    lib_mod._tlusty_member(composition, teff, logg, vmicro, kind)
+                )
+                info.size = len(payload)
+                archive.addfile(info, io.BytesIO(payload))
+    return buffer.getvalue()
+
+
+@pytest.fixture
+def offline_tlusty(monkeypatch, tmp_path):
+    """A 2 x 2 BSTAR2006-shaped library whose archive is served in ranges from memory."""
+    monkeypatch.setenv("ALBIREO_DATA_DIR", str(tmp_path))
+    axes = {"teff": [15000.0, 16000.0], "logg": [3.0, 3.25]}
+    entry = dataclasses.replace(
+        lib_mod._LIBRARIES["tlusty-bstar2006-rvs"],
+        name="test-tlusty",
+        axes=axes,
+        wave_range=(5000.0, 5100.0),
+        fixed={**lib_mod._TLUSTY_BSTAR_FIXED, "composition": "BT"},
+    )
+    monkeypatch.setitem(lib_mod._LIBRARIES, "test-tlusty", entry)
+    payload = _fake_tlusty_archive(
+        [(t, g) for t in axes["teff"] for g in axes["logg"]], composition="BT"
+    )
+    pinned = lib_mod._PinnedArchive(
+        url="https://example.invalid/BTvispec_v2.tar",
+        n_bytes=len(payload),
+        sha256=hashlib.sha256(payload).hexdigest(),
+    )
+    monkeypatch.setitem(lib_mod._TLUSTY_ARCHIVES, ("BT", 2), pinned)
+    monkeypatch.setattr(lib_mod, "_RANGE_BYTES", 1 << 18)
+    served = {"payload": payload, "ranges": []}
+
+    def fake_range(url, start, stop):
+        served["ranges"].append((start, stop))
+        return served["payload"][start:stop]
+
+    monkeypatch.setattr(lib_mod, "_fetch_range", fake_range)
+    return entry, served
+
+
+def test_a_tlusty_build_is_fetched_in_ranges_once_and_cached(offline_tlusty):
+    _, served = offline_tlusty
+    first = ab.fetch_library("test-tlusty", progress=False)
+    n_ranges = -(-len(served["payload"]) // lib_mod._RANGE_BYTES)
+    assert n_ranges >= 2
+    assert len(served["ranges"]) == n_ranges
+    assert served["ranges"][-1][1] == len(served["payload"])
+
+    assert first.label_names == ("teff", "logg")
+    assert first.nodes.tolist() == [
+        [15000.0, 3.0],
+        [15000.0, 3.25],
+        [16000.0, 3.0],
+        [16000.0, 3.25],
+    ]
+    assert first.medium == "air"
+    assert first.resolving_power == 20000.0
+    assert first.meta["mh"] == 0.0
+    assert first.meta["archive_sha256"] == lib_mod._TLUSTY_ARCHIVES[("BT", 2)].sha256
+    steps = np.diff(np.log(first.wave))
+    np.testing.assert_allclose(steps, lib_mod._TLUSTY_LN_STEP, rtol=1e-9)
+    assert first.wave[0] == pytest.approx(5000.0) and first.wave[-1] <= 5100.0
+
+    second = ab.fetch_library("test-tlusty", progress=False)
+    assert len(served["ranges"]) == n_ranges, "a cache hit must not touch the network"
+    assert np.array_equal(first.normalized, second.normalized)
+
+
+def test_a_tlusty_spectrum_is_normalized_and_broadened_to_the_declared_resolution(
+    offline_tlusty,
+):
+    """A Gaussian line of 10 km/s convolved with FWHM lambda/20,000 keeps its equivalent width
+    and takes the quadrature width; the continuum is the upstream Eddington flux."""
+    library = ab.fetch_library("test-tlusty", progress=False)
+    sigma_lsf = 299_792.458 / (20000.0 * 2.0 * np.sqrt(2.0 * np.log(2.0)))
+    sigma = np.hypot(_LINE_SIGMA_KMS, sigma_lsf)
+    velocity = (library.wave - _LINE_CENTRE) / _LINE_CENTRE * 299_792.458
+    expected = 1.0 - _LINE_DEPTH * (_LINE_SIGMA_KMS / sigma) * np.exp(
+        -0.5 * (velocity / sigma) ** 2
+    )
+    # Linear interpolation between the upstream samples, about 1.1 km/s apart, leaves the
+    # core of the 10 km/s line 4e-4 shallow; the equivalent width below is unaffected.
+    for row in range(library.n_nodes):
+        np.testing.assert_allclose(library.normalized[row], expected, atol=1e-3)
+    width = np.trapezoid(1.0 - library.normalized[0], library.wave)
+    true_width = _LINE_DEPTH * np.sqrt(2.0 * np.pi) * _LINE_SIGMA_KMS * _LINE_CENTRE / 299_792.458
+    assert width == pytest.approx(true_width, rel=1e-3)
+    level = 1e7 * (1.0 + np.arange(4))[:, None] * (1.0 + 1e-4 * (library.wave - 5000.0))
+    np.testing.assert_allclose(library.log_continuum, np.log(level), atol=1e-5)
+    assert library.meta["continuum_unit"] == lib_mod._EDDINGTON_FLUX
+
+
+def test_a_tlusty_archive_that_differs_from_the_pin_is_refused(offline_tlusty):
+    _, served = offline_tlusty
+    tampered = bytearray(served["payload"])
+    tampered[-1] ^= 0xFF
+    served["payload"] = bytes(tampered)
+    with pytest.raises(ValueError, match="not the pinned"):
+        ab.fetch_library("test-tlusty", progress=False)
+    raw = lib_mod._raw_tlusty_dir()
+    assert not list(raw.glob("*")), "a refused archive must leave nothing behind"
+
+
+def test_a_server_that_ignores_the_byte_range_is_refused(monkeypatch):
+    class Unranged(io.BytesIO):
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(lib_mod.urllib.request, "urlopen", lambda *a, **k: Unranged(b"x" * 8))
+    with pytest.raises(RuntimeError, match="206"):
+        lib_mod._fetch_range("https://example.invalid/a.tar", 0, 4)
+
+
+def test_a_model_missing_from_the_archive_is_named(offline_tlusty, monkeypatch):
+    entry, _ = offline_tlusty
+    widened = dataclasses.replace(entry, axes={"teff": [15000.0, 17000.0], "logg": [3.0, 3.25]})
+    monkeypatch.setitem(lib_mod._LIBRARIES, "test-tlusty", widened)
+    with pytest.raises(ValueError, match=r"BT17000g300v2\.vis\.7\.gz is not in the archive"):
+        ab.fetch_library("test-tlusty", progress=False)
+
+
 def test_a_build_downloads_once_and_is_cached(offline_registry):
     _, calls = offline_registry
     first = ab.fetch_library("test-grid", progress=False)
@@ -1226,6 +1560,27 @@ def test_the_build_is_reproducible_across_machines(offline_registry):
     path = lib_mod._library_cache_path(lib_mod._LIBRARIES["test-grid"])
     reloaded = lib_mod.load_library(path)
     assert lib_mod._content_digest(reloaded) == digest
+
+
+def test_the_bosz_continuum_is_labelled_as_the_eddington_flux(offline_registry):
+    """BOSZ 2024 stores H_lambda, as TLUSTY does; a cache labelled earlier is relabelled
+    when read, and its content digest still matches."""
+    built = ab.fetch_library("test-grid", progress=False)
+    assert built.meta["continuum_unit"] == lib_mod._EDDINGTON_FLUX
+    assert "Eddington flux H_lambda" in lib_mod._EDDINGTON_FLUX
+
+    path = lib_mod._library_cache_path(lib_mod._LIBRARIES["test-grid"])
+    with np.load(path, allow_pickle=False) as handle:
+        contents = {key: handle[key] for key in handle}
+    meta = json.loads(str(contents["meta"]))
+    meta["continuum_unit"] = "upstream BOSZ surface flux"
+    contents["meta"] = np.asarray(json.dumps(meta))
+    np.savez_compressed(path, **contents)
+
+    again = ab.fetch_library("test-grid", progress=False)
+    assert again.meta["continuum_unit"] == lib_mod._EDDINGTON_FLUX
+    assert again.meta["content_sha256"] == built.meta["content_sha256"]
+    assert lib_mod.load_library(path).meta["continuum_unit"] == lib_mod._EDDINGTON_FLUX
 
 
 def test_a_corrupted_cache_is_caught_and_named(offline_registry):
@@ -1647,6 +2002,35 @@ def test_the_archive_still_serves_what_the_registry_expects():
     with urllib.request.urlopen(request, timeout=60) as response:
         assert response.status == 200
         assert int(response.headers["Content-Length"]) > 100_000
+
+
+@pytest.mark.network
+def test_the_archive_still_serves_the_top_of_the_late_b_box():
+    """Headers for the box's hottest, lowest-gravity, most metal-poor corner; no spectrum."""
+    import urllib.request
+
+    url = lib_mod._bosz_url(16000.0, 3.0, -1.0, **lib_mod._BOSZ_FIXED)
+    assert "/m-1.00/bosz2024_ap_t16000_g+3.0_m-1.00_" in url
+    request = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "albireo test"})
+    with urllib.request.urlopen(request, timeout=60) as response:
+        assert response.status == 200
+        assert int(response.headers["Content-Length"]) > 1_000_000
+
+
+@pytest.mark.network
+def test_the_internet_archive_still_serves_the_pinned_bstar2006_file():
+    """Headers and the first tar header of the pinned capture; no spectrum is fetched."""
+    import urllib.request
+
+    pinned = lib_mod._TLUSTY_ARCHIVES[("BG", 2)]
+    request = urllib.request.Request(
+        pinned.url, method="HEAD", headers={"User-Agent": "albireo test"}
+    )
+    with urllib.request.urlopen(request, timeout=60) as response:
+        assert response.status == 200
+        assert int(response.headers["Content-Length"]) == pinned.n_bytes
+    first = lib_mod._fetch_range(pinned.url, 0, 512)
+    assert first[:23] == b"BG15000g175v2.vis.17.gz"
 
 
 @pytest.mark.network

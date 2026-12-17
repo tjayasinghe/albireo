@@ -1,0 +1,202 @@
+{
+  "library": "tlusty-bstar2006-r20000",
+  "content_sha256": "ba0c5819ed227354e9f7cbab992d8178e3413d5f20760d6a8224503125689c88",
+  "orbit": {
+    "period": 4.5,
+    "ecc": 0.05,
+    "omega": 1.0,
+    "incl_deg": 75.0
+  },
+  "seed": 7,
+  "max_steps": 250,
+  "systems": [
+    {
+      "name": "E1",
+      "band": "optical",
+      "start": "default",
+      "labels": [
+        {
+          "teff": 23500.0,
+          "logg": 3.95,
+          "mh": 0.0
+        },
+        {
+          "teff": 17300.0,
+          "logg": 4.2,
+          "mh": 0.0
+        }
+      ],
+      "vsini": [
+        150.0,
+        90.0
+      ],
+      "masses": [
+        10.0,
+        5.5
+      ],
+      "light_fractions": [
+        0.8521179958022026,
+        0.14788200419779743
+      ],
+      "k_injected": [
+        110.34448498507363,
+        200.6263363364975
+      ],
+      "k_recovered": [
+        110.92205764239846,
+        192.4027463024709
+      ],
+      "ecc_recovered": 0.04500890338331828,
+      "z_rms": 0.978991716636729,
+      "n_epochs": 20,
+      "snr": 150.0,
+      "sigma_kms": 12.731013507066516,
+      "seconds_disentangle": 356.9882023999962,
+      "fit": {
+        "k_recovered": [
+          110.92205764239846,
+          192.4027463024709
+        ],
+        "ecc_recovered": 0.04500890338331828,
+        "z_rms": 0.978991716636729,
+        "potential": -96733.53352888304,
+        "num_steps": 250,
+        "converged": false,
+        "seconds": 356.9882023999962
+      },
+      "spectra": {
+        "primary": {
+          "core_depth_injected": 0.38147386581573656,
+          "core_depth_recovered": 0.38475588237722647,
+          "wing_depth_injected": 0.05453758573803719,
+          "wing_depth_recovered": 0.06144141137514014,
+          "ew_injected_angstrom": 10.150204202179381,
+          "ew_recovered_angstrom": 11.948367135212337,
+          "difference_constant": -0.007492365870187567,
+          "difference_slope": -0.0007348856080824977,
+          "difference_rms": 0.0076608933302152234,
+          "wing_fraction_of_window": 0.4007703595011005
+        },
+        "secondary": {
+          "core_depth_injected": 0.5234403484812723,
+          "core_depth_recovered": 0.5012586203002246,
+          "wing_depth_injected": 0.07855064681488147,
+          "wing_depth_recovered": 0.039405583215790525,
+          "ew_injected_angstrom": 11.7015624444677,
+          "ew_recovered_angstrom": 1.379657048250933,
+          "difference_constant": 0.04300801081947292,
+          "difference_slope": 0.004499876165294212,
+          "difference_rms": 0.04403595366772438,
+          "wing_fraction_of_window": 0.4081071166544387
+        }
+      },
+      "label_fits": {
+        "default": {
+          "labels": {
+            "primary": {
+              "teff": 23554.254076464254,
+              "teff_err": 32.15678315555835,
+              "teff_offset": 54.25407646425447,
+              "logg": 3.949212341866185,
+              "logg_err": 0.005440138977554316,
+              "logg_offset": -0.0007876581338153166,
+              "vsini": 149.83786388236388,
+              "vsini_err": 0.36948131774317006,
+              "vsini_offset": -0.16213611763612334,
+              "v_kms": 0.13685025248662053,
+              "v_kms_err": 0.1668907895227802,
+              "v_kms_offset": 0.13685025248662053,
+              "flux_fraction": 0.847743624927504
+            },
+            "secondary": {
+              "teff": 17262.778105247973,
+              "teff_err": 59.83689797399987,
+              "teff_offset": -37.221894752026856,
+              "logg": 4.189103804084485,
+              "logg_err": 0.018471132240566793,
+              "logg_offset": -0.010896195915515605,
+              "vsini": 95.96790159545152,
+              "vsini_err": 1.879770681321069,
+              "vsini_offset": 5.967901595451522,
+              "v_kms": -0.05448533142664708,
+              "v_kms_err": 0.7762931643801899,
+              "v_kms_offset": -0.05448533142664708,
+              "flux_fraction": 0.15225637507249604
+            }
+          },
+          "seconds": 8.070509299999685
+        },
+        "no_nuisance": {
+          "labels": {
+            "primary": {
+              "teff": 23557.880179105498,
+              "teff_err": 27.819572784096824,
+              "teff_offset": 57.88017910549752,
+              "logg": 3.950398024341628,
+              "logg_err": 0.005022645914924694,
+              "logg_offset": 0.000398024341627945,
+              "vsini": 149.83615136340853,
+              "vsini_err": 0.36931288306547616,
+              "vsini_offset": -0.1638486365914673,
+              "v_kms": 0.14452085563013212,
+              "v_kms_err": 0.16680947733566337,
+              "v_kms_offset": 0.14452085563013212,
+              "flux_fraction": 0.8478297547863847
+            },
+            "secondary": {
+              "teff": 17286.662598631086,
+              "teff_err": 57.72946513960101,
+              "teff_offset": -13.33740136891356,
+              "logg": 4.194495548485366,
+              "logg_err": 0.017672306236589726,
+              "logg_offset": -0.005504451514633857,
+              "vsini": 95.94787056201443,
+              "vsini_err": 1.8752063199765343,
+              "vsini_offset": 5.94787056201443,
+              "v_kms": 0.061534809080355475,
+              "v_kms_err": 0.7753852629683271,
+              "v_kms_offset": 0.061534809080355475,
+              "flux_fraction": 0.15217024521361544
+            }
+          },
+          "seconds": 3.4124292000051355
+        },
+        "logg_fixed": {
+          "labels": {
+            "primary": {
+              "teff": 23563.872449347393,
+              "teff_err": 14.37781605179057,
+              "teff_offset": 63.87244934739283,
+              "logg": 3.95,
+              "logg_err": null,
+              "logg_offset": 0.0,
+              "vsini": 149.84913452970963,
+              "vsini_err": 0.36705322035723476,
+              "vsini_offset": -0.15086547029036979,
+              "v_kms": 0.14049460253218526,
+              "v_kms_err": 0.16683273764044715,
+              "v_kms_offset": 0.14049460253218526,
+              "flux_fraction": 0.8479214343156911
+            },
+            "secondary": {
+              "teff": 17287.956475062874,
+              "teff_err": 45.34888112290632,
+              "teff_offset": -12.043524937125767,
+              "logg": 4.2,
+              "logg_err": null,
+              "logg_offset": 0.0,
+              "vsini": 95.72408761566355,
+              "vsini_err": 1.8584527793313836,
+              "vsini_offset": 5.724087615663549,
+              "v_kms": -0.06844073205420312,
+              "v_kms_err": 0.7759095295782958,
+              "v_kms_offset": -0.06844073205420312,
+              "flux_fraction": 0.15207856568430866
+            }
+          },
+          "seconds": 3.248298299993621
+        }
+      }
+    }
+  ]
+}
