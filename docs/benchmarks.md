@@ -6112,3 +6112,324 @@ the distribution under a valid null.
   reference source for such a companion, and its null lies above the controls even with
   posterior templates. The D = 4.0 of the previous section is neither a detection nor a
   limit.
+
+## Gaia DR4: the velocity bias from a blended companion (2026-12-16)
+
+The two previous sections ask whether a second star can be seen in the RVS spectra of Gaia
+DR4 1826385849976147840. A companion that is not seen still adds its lines to every epoch,
+and an estimator that assumes one star then measures a velocity between the two. This
+section measures how far such a companion moves the K₁ of the primary under the
+estimators used on this source, as a function of the companion's light, separation,
+temperature and rotation. `python scripts/gaia_dr4_blending.py run --jobs 3` writes the
+records (about 3 hours), `summary` prints every number below, and `figures` draws
+Figure 7. No module of the package changes.
+
+### Simulated spectra
+
+The composite spectra are drawn through the forward model of the source's own 38 transits
+(`resimulate`), so that they have the transits' times, masks, published errors and
+line-spread function. Each epoch's flux is rebuilt from the model's data term as
+y = z + r (R 1); on the real data this reproduces the published fluxes to 5.6 × 10⁻¹⁷,
+and no weighted pixel lies outside the model's coverage. The primary moves on the
+one-star fit of the reference record of the scan (P = 164.237 d, K₁ = 46.62 km/s, e = 0),
+and its spectrum is taken from that fit. The companion contributes the fraction ℓ of the
+continuum in the RVS band, and it either moves in antiphase with K₂ = (K₂/K₁) × K₁ or is
+at rest. Its spectrum is a BOSZ 2024 spectrum at log g 4.0 and solar metallicity
+(`bosz2024-fgk-rvs` to 7000 K, `bosz2024-hot-rvs` above), broadened by rotation and
+placed at the systemic velocity that the template velocities give on the real spectra,
+22.41 km/s (the NSS orbit has 19.55 km/s). The twin companion is the posterior mean of
+the primary's own spectrum, the companion that the calibration of the previous section
+injected.
+
+| Axis | companions | held |
+|---|---|---|
+| separation | K₂/K₁ = 0 (at rest), 0.35, 0.7, 1.0, 1.5, 3.0 | 9000 K, v sin i = 100 km/s |
+| temperature | 4500, 5500, 6500, 7000, 8000, 9000, 10,000 K | K₂/K₁ = 0.7, v sin i = 100 km/s |
+| rotation | v sin i = 10, 30, 100, 200 km/s, at 9000 K and at 5500 K | K₂/K₁ = 0.7 |
+| offset | at rest, −30, 0 and +30 km/s from the systemic velocity | 9000 K, v sin i = 100 km/s |
+| twin | K₂/K₁ = 0 and 0.5 | the primary's spectrum |
+
+The 22 distinct companions lie inside the two BOSZ boxes (4000 to 10,000 K). The
+baseline, 9000 K, v sin i = 100 km/s and K₂/K₁ = 0.7, is the companion of the projection
+test in the external proposal that D78 assessed. The default RVS line-spread function has
+σ = 11.6 km/s, so that even without rotation the lines of the two stars are not separated
+where |v₁ − v₂| is below about twice that, 23.2 km/s. The primary's lines are broadened
+further, to the `vbroad` of 29.7 km/s.
+
+### Estimators
+
+| Estimator | what is fitted | applied |
+|---|---|---|
+| template velocities | the velocity of each epoch by one-template TODCOR, then a Keplerian: P, T, e, ω, K₁, γ | both layers |
+| one-star disentangling | the type-II maximum-likelihood fit of the reference record: P, conjunction, K₁, smoothness weights τ and η, e held at 0 | draws |
+| profile | the K₁ of largest marginal likelihood of the one-star model at the smoothness weights of the real-data fit, ephemeris held at the truth | both layers |
+| static | the profile of a model with a free spectrum at rest added (`k2_scan(nebular=True)`) | both layers, 10 companions in the draws |
+| two-star | the scan's two-star model (light 0.9 and 0.1, both stars at the primary's weights): K₂ on the scan's grid of 2 to 120 km/s and K₁ by profile, alternated twice from the one-star K₁ | both layers, 10 companions in the draws |
+
+The template is the BOSZ spectrum at 7000 K, log g 3.0 (the lowest log g of the box; the
+RVS template of this source is 7000 K and log g 2.0) and solar metallicity, broadened to
+the source's `vbroad` of 29.7 km/s, with an additive quadratic nuisance. On the real
+spectra it gives K₁ = 45.75 ± 1.50 km/s, γ = 22.41 ± 0.92 km/s and e = 0.057 ± 0.032,
+with residuals of 3.95 km/s RMS at all 38 epochs. The one-star disentangling of the scan's
+record gives 46.62 km/s, and the NSS orbit 46.77 ± 2.17 km/s. On the real spectra the
+profile gives 46.65 km/s, the static model 48.45 km/s, and the two-star model 47.52 km/s
+at K₂ = 28 km/s, where the scan of the earlier section peaks.
+
+The disentangling and the template velocities are the estimators of an orbit. The profile
+shares the scan's conditioning on the smoothness weights, and it is the estimator to which
+the static and two-star alternatives compare. Where its likelihood has more than one local
+maximum within 2 nats, every maximum is recorded.
+
+### Two layers and the paired draws
+
+The **noise-free** layer draws each companion at ℓ = 1, 2, 5, 10, 15, 20 and 30% with the
+noise at 10⁻⁴ of the published errors and the posterior-mean primary. Every estimator
+except the disentangling is applied: without noise the smoothness weights that it fits are
+not those of real data. Each template velocity is kept, and the template errors are those
+of `ivar`, since the profiled ones would weight the epochs by their template mismatch.
+
+The **draws** layer has 12 draws of DR4-like noise (0.85 of the published errors and
+AR(1) with a lag-one coefficient of 0.24, the noise measured in an earlier section) and of
+the primary's spectrum from the posterior of the one-star fit. The posterior draw follows
+the calibration of the previous section, where only DR4-like noise with posterior templates
+gave a null of the right size. Each draw is analysed without a companion and with each
+companion at ℓ = 5, 10 and 20%, with the same noise and the same primary, so that the
+shift of K₁ is a difference of two analyses of the same data less the companion. The
+spread of K₁ between draws, 0.60 km/s for the disentangling, then cancels in the shift,
+whose standard error at ℓ = 5% is 0.03 to 0.05 km/s for the disentangling and 0.04 to
+0.10 km/s for the template velocities. Every shift below is the mean over the 12 draws,
+with its standard error.
+
+### Without a companion
+
+| Estimator | noise-free | draws: mean | sd | range |
+|---|---|---|---|---|
+| one-star disentangling | not applied | −0.195 | 0.603 | −1.16 to +0.79 |
+| template velocities | −0.040 | +0.058 | 2.314 | −4.09 to +3.58 |
+| profile | −0.036 | −0.164 | 0.644 | −1.34 to +0.81 |
+| static | −1.391 | −1.372 | 1.215 | −3.27 to +0.45 |
+| two-star | −0.237 | +0.032 | 0.704 | −1.06 to +1.13 |
+
+The table gives K₁ minus the injected 46.62 km/s, in km/s. Without a companion the
+estimators recover K₁ within their spread, except the static model, which lies 1.4 km/s
+low on spectra that have no static component. The template velocities scatter 3.8 times
+as much as the disentangling, and their median formal error, 2.42 km/s, agrees with
+their scatter. On the draws the disentangling fits a smoothness weight τ of median 7339
+(6153 to 9117), against 4903 on the real spectra, so that by this measure the simulated
+spectra are smoother than the real ones. None of the 804 disentangling fits failed; the
+median took 7.3 s, and 29% took more than 20 s. The template velocities kept at least
+94.7% of the epochs in every analysis. Without a companion the two-star model places K₂ at
+2 to 4 km/s in 9 of the 12 draws, and at 68, 114 and 120 km/s in the other three.
+
+### The shift of K₁
+
+Every companion lowers K₁. The mean shift is negative in all 198 combinations of
+companion, light fraction and estimator (the smallest in size is −0.26 km/s), whether the
+companion moves in antiphase or is at rest at the systemic velocity or 30 km/s from it.
+
+| Companion: T_eff, v sin i, K₂/K₁ | ℓ = 5%, disentangling | template | ℓ = 10%, disentangling | template | ℓ = 20%, disentangling | template |
+|---|---|---|---|---|---|---|
+| the primary's spectrum, K₂/K₁ = 0.5 | −1.61 ± 0.04 | −1.35 ± 0.07 | −3.55 ± 0.09 | −2.92 ± 0.15 | −9.65 ± 0.17 | −6.89 ± 0.34 |
+| the primary's spectrum, at rest | −1.57 ± 0.04 | −1.46 ± 0.07 | −3.30 ± 0.07 | −3.01 ± 0.11 | −7.58 ± 0.12 | −6.71 ± 0.24 |
+| 5500 K, 10 km/s, 0.7 | −1.61 ± 0.05 | −1.83 ± 0.10 | −3.51 ± 0.09 | −3.90 ± 0.18 | −10.19 ± 0.29 | −10.01 ± 0.65 |
+| 4500 K, 100 km/s, 0.7 | −1.28 ± 0.04 | −1.39 ± 0.06 | −2.82 ± 0.07 | −2.90 ± 0.11 | −7.44 ± 0.20 | −6.67 ± 0.37 |
+| 7000 K, 100 km/s, 0.7 | −0.94 ± 0.04 | −1.06 ± 0.05 | −2.15 ± 0.05 | −2.16 ± 0.10 | −5.07 ± 0.16 | −4.88 ± 0.21 |
+| 9000 K, 100 km/s, 0.7 (baseline) | −0.53 ± 0.03 | −0.54 ± 0.04 | −1.17 ± 0.05 | −1.07 ± 0.09 | −2.85 ± 0.10 | −2.46 ± 0.19 |
+| 9000 K, 100 km/s, at rest | −0.35 ± 0.03 | −0.38 ± 0.04 | −0.78 ± 0.04 | −0.72 ± 0.08 | −1.97 ± 0.07 | −1.43 ± 0.20 |
+| 9000 K, 100 km/s, 3.0 | −0.71 ± 0.03 | −0.50 ± 0.05 | −1.60 ± 0.05 | −1.03 ± 0.09 | −3.77 ± 0.14 | −2.21 ± 0.21 |
+| 10,000 K, 100 km/s, 0.7 | −0.41 ± 0.03 | −0.41 ± 0.05 | −0.92 ± 0.05 | −0.78 ± 0.09 | −2.34 ± 0.08 | −1.59 ± 0.21 |
+| 9000 K, 200 km/s, 0.7 | −0.33 ± 0.03 | −0.28 ± 0.05 | −0.75 ± 0.04 | −0.53 ± 0.09 | −1.93 ± 0.07 | −0.96 ± 0.21 |
+| 5500 K, 200 km/s, 0.7 | −0.62 ± 0.03 | −0.51 ± 0.04 | −1.43 ± 0.05 | −1.12 ± 0.10 | −3.36 ± 0.10 | −2.38 ± 0.18 |
+
+The table gives the shift of K₁ in km/s, the mean and its standard error over the 12
+paired draws, for 11 of the 22 companions; `summary` prints all of them, with the
+profile. Over the 22 companions the disentangling shift ranges from −0.31 to −1.61 km/s
+at ℓ = 5% (median −0.63), from −0.70 to −3.55 km/s at 10% (median −1.43), and from −1.79
+to −10.19 km/s at 20% (median −3.41). The template shift has medians of −0.60, −1.28 and
+−2.84 km/s.
+
+The size of the shift follows the strength and the width of the companion's lines in the
+RVS band more than its velocity (Figure 7). At ℓ = 10% and v sin i = 100 km/s the
+disentangling shift is −2.82 km/s for the 4500 K companion and −0.92 km/s for the
+10,000 K companion. The 5500 K companion shifts K₁ by −3.51 km/s at v sin i = 10 km/s and
+by −1.43 km/s at 200 km/s. A companion with the primary's own spectrum shifts K₁ as much
+as the sharp-lined 5500 K companion, both at rest (−3.30 km/s) and in antiphase
+(−3.55 km/s). The velocity of the companion matters less: the 9000 K companion moves K₁ by
+−0.78 km/s at rest and by −1.60 km/s at K₂/K₁ = 3.
+
+The two estimators carry nearly the same bias. The template velocities shift less for
+broad-lined companions far from the primary (K₂/K₁ = 3 at ℓ = 10%: −1.03 against
+−1.60 km/s; 9000 K at 200 km/s: −0.53 against −0.75 km/s) and more for the sharp-lined
+5500 K companion (−3.90 against −3.51 km/s). Since the template velocities scatter 3.8
+times as much without a companion, the disentangling has the smaller error at equal bias.
+
+The template fit also moves γ and e. The systemic velocity shifts by −2.83 km/s for the
+5500 K companion at 10 km/s and ℓ = 20%, and by +1.38 km/s for the 9000 K companion at
+rest 30 km/s above the systemic velocity. Its sign changes with the companion: at
+K₂/K₁ = 0.7 it is positive for the 8000 to 10,000 K companions at 100 km/s, and negative
+for the cooler ones and for the 9000 K companion at 10 and 30 km/s. The eccentricity of the circular
+orbit rises by +0.003 to +0.063.
+
+### Proportion to the light
+
+The shift is not proportional to ℓ. Per unit light, the disentangling shift at ℓ = 20% is
+1.39 times that at 5% (median over the 22 companions; 1.21 to 1.58), and the template
+shift 1.16 times (0.85 to 1.38). Per unit of the companion's light relative to the
+primary's, ℓ/(1 − ℓ), the template shift is constant (median ratio 0.98; 0.72 to 1.16)
+and the disentangling shift still grows (1.17; 1.02 to 1.33).
+
+The excess of the disentangling comes with the smoothness weights that it fits. The
+profile at fixed weights shifts less: the ratio of the disentangling shift to the
+profile shift has medians of 1.15, 1.19 and 1.22 at ℓ = 5, 10 and 20%. With the companion
+the fitted τ rises by a median of 1375, 3267 and 9813 from 7339, so that the fit takes the
+composite for a smoother primary, and η changes by a median of +0.028, 0.000 and −0.286
+from 6.01.
+
+### Noise-free spectra and the draws
+
+The noise-free layer predicts the mean of the draws. At ℓ = 10% the mean shift over the
+draws is a median 1.04 times the noise-free shift for the template velocities (0.95 to
+1.16 over the 22 companions) and 1.05 times for the profile (0.79 to 1.16). The
+disentangling shift of the draws is 1.29 times the noise-free profile shift (0.82 to
+1.33), the factor of the fitted weights above. The bias is a property of the expected
+spectra and not of the noise, and the noise-free layer maps it at light fractions that
+the draws do not cover:
+
+| Companion | ℓ = 1% | 2% | 5% | 10% | 15% | 20% | 30% |
+|---|---|---|---|---|---|---|---|
+| 9000 K, 100 km/s, 0.7 | −7.5 | −9.2 | −10.6 | −9.7 | −12.8 | −12.5 | −14.7 |
+| 5500 K, 10 km/s, 0.7 | −36.8 | −34.4 | −35.9 | −39.2 | −42.6 | −45.8 | −58.6 |
+| the primary's spectrum, 0.5 | −26.2 | −26.1 | −26.0 | −28.8 | −30.5 | −34.2 | −40.1 |
+
+The table gives the noise-free shift of the template K₁ per unit light, in km/s.
+
+The profile of the noise-free spectra has two local maxima within 0.5 nat of each other
+in 12 of 154 cases, 1.5 to 2.5 km/s apart (median 2.0 km/s). As ℓ grows the larger
+maximum passes from one to the other, and the noise-free profile shift per unit light
+jumps, for example from −21.8 to −32.5 km/s between ℓ = 10 and 15% for the 4500 K
+companion. The draws average over the two: for the same companion their mean profile
+shift is −1.13, −2.52 and −5.99 km/s at ℓ = 5, 10 and 20%.
+
+### The pull at each epoch
+
+Figure 7d shows the shift of each epoch's template velocity towards the velocity of the
+companion, per unit light, on the noise-free spectra at ℓ = 5%. In bins of |v₁ − v₂| of
+0 to 15, 15 to 30, 30 to 45, 45 to 60 and 60 to 80 km/s, with median separations of 5,
+16, 39, 54 and 79 km/s, the median pull is:
+
+| Companion | 0 to 15 | 15 to 30 | 30 to 45 | 45 to 60 | 60 to 80 km/s |
+|---|---|---|---|---|---|
+| 9000 K, 100 km/s, 0.7 | −0.9 | +0.5 | +3.5 | +4.9 | +8.5 |
+| 5500 K, 10 km/s, 0.7 | +22.3 | +33.9 | +44.9 | +43.1 | +29.9 |
+| the primary's spectrum, 0.5 | +9.3 | +19.3 | +26.5 | +26.3 | +32.7 |
+
+The bins hold 2, 1, 6, 4 and 25 epochs (3, 1, 5, 7 and 22 for the companion with the
+primary's spectrum, whose separations are smaller, with medians of 5, 28, 36, 51 and
+70 km/s). The pull is not proportional to the separation, and the separation at which it
+is largest depends on the companion. For the 5500 K companion at 10 km/s it lies at 30 to
+60 km/s. For the 9000 K companion at 100 km/s the pull is close to zero below twice the σ
+of the line-spread function and still rising at the largest separation of this orbit. No single factor per
+unit light converts a companion's light into a correction of the epoch velocities.
+
+### Two-star and static models
+
+A two-star model does not remove the bias at these light fractions. Over the 10
+companions and three light fractions of the alternatives its shift is a median 0.89
+times that of the profile (0.71 to 0.97); at ℓ = 10% it is −2.74 ± 0.15 km/s against
+−3.31 ± 0.09 km/s for the companion with the primary's spectrum at K₂/K₁ = 0.5, and
+−0.84 ± 0.06 against −0.97 ± 0.04 km/s for the baseline. Its K₂ lies within 10 km/s of
+the injected one in at most 2 of the 12 draws of any companion. The median K₂ is 2 to
+7 km/s, except at ℓ = 20% for the companion with the primary's spectrum (29 km/s,
+injected 23 km/s) and for K₂/K₁ = 3 (99 km/s, injected 140 km/s). As in the previous
+section, the two-star model does not locate a companion of this light, and without its
+K₂ it does not correct K₁.
+
+The static model, with a free spectrum at rest, does not take up a companion at rest.
+For the 9000 K companion at the systemic velocity its shift at ℓ = 5% is
+−0.77 ± 0.25 km/s, against −0.29 ± 0.01 km/s for the profile, and over the 10 companions
+and three light fractions it is a median 2.16 times that of the profile (0.46 to 3.20).
+Its K₁ is weakly constrained by these spectra: without a companion it spreads by
+1.22 km/s over the draws against 0.64 km/s for the profile, and its noise-free profile has
+two maxima within 0.5 nat in 31 of 70 cases. The cause was not established.
+
+### The reference source
+
+The calibration of the previous section detects the companion with the primary's
+spectrum, with K₂ from 10 to 34 km/s, in 7% of trials at ℓ₂ = 5%, 13% at 8% and 60% at
+12%, with 95% completeness at 19% of the light. That companion at K₂/K₁ = 0.5
+(K₂ = 23 km/s) lowers the K₁ of the one-star disentangling as follows:
+
+| ℓ | shift of K₁ (km/s) | in K₁ standard deviations | of K₁ | of the mass function |
+|---|---|---|---|---|
+| 5% | −1.61 | −1.65 | −3.5% | −10.0% |
+| 10% | −3.55 | −3.63 | −7.6% | −21.2% |
+| 20% | −9.65 | −9.85 | −20.7% | −50.2% |
+
+The standard deviation is that of K₁ from the spectra, 0.98 km/s, and the mass function
+changes as (1 + ΔK₁/K₁)³ at fixed P and e. The baseline 9000 K companion, whose
+detection was not calibrated, moves K₁ by −0.53, −1.17 and −2.85 km/s at ℓ = 5, 10 and
+20%, and the mass function by −3.4, −7.3 and −17.2%.
+
+Since every companion of the study lowers K₁, a companion that the scan misses makes the
+one-star K₁ and mass function of this source too small. Blending of this kind cannot
+produce a large mass function from a small one, and a correction for it would raise the
+minimum mass of the companion.
+
+[![Figure 7](reports/gaia-dr4/figures/fig09-blending-light.png#gh-light-mode-only)](reports/gaia-dr4/figures/fig09-blending-light.png)
+[![Figure 7](reports/gaia-dr4/figures/fig09-blending-dark.png#gh-dark-mode-only)](reports/gaia-dr4/figures/fig09-blending-dark.png)
+
+*Figure 7.* The shift of K₁ of Gaia DR4 1826385849976147840 caused by a companion that
+contributes ℓ = 10% of the light, the mean and its standard error over 12 paired draws,
+for the one-star disentangling (blue circles) and the template velocities (orange
+squares). (a) Against K₂/K₁ for a 9000 K companion at v sin i = 100 km/s; the hollow
+markers are the companion with the primary's spectrum. (b) Against the companion's
+temperature at K₂/K₁ = 0.7 and v sin i = 100 km/s. (c) Against v sin i at K₂/K₁ = 0.7,
+for 9000 K (solid) and 5500 K (dashed). (d) The shift of each epoch's template velocity
+towards the companion's velocity per unit light, on the noise-free spectra at ℓ = 5%,
+against |v₁ − v₂| at that epoch, for three companions. The dotted line marks twice the σ
+of the RVS line-spread function.
+
+### Conclusions
+
+- A companion's light lowers the K₁ of every estimator tested, in all 198 combinations of
+  companion, light fraction and estimator, whether the companion moves in antiphase or is
+  at rest. A one-star K₁ from blended RVS spectra, and the mass function from it, are
+  underestimates.
+- The size of the shift is set by the companion's lines more than by its velocity. At
+  10% of the light the disentangling K₁ moves by −0.70 to −3.55 km/s (median −1.43 km/s);
+  cool, sharp-lined companions and companions with the primary's spectrum move it most,
+  hot and rapidly rotating companions least.
+- The template velocities and the one-star disentangling carry nearly the same bias, and
+  the disentangling has 3.8 times smaller scatter.
+- The shift grows faster than ℓ. For the disentangling it is 1.39 times larger per unit
+  light at 20% than at 5%, and its fitted smoothness weights add 15 to 22% to the shift at
+  fixed weights.
+- The noise-free spectra predict the mean shift of the noisy draws to a median of 4 to 5%
+  for the template velocities and the profile.
+- The pull at each epoch depends on the separation and on the width of the companion's
+  lines, so no correction proportional to the light and the separation removes it.
+- Neither a two-star model nor a free spectrum at rest removes the bias up to 20% of the
+  light. The two-star model does not locate K₂, and the static model's K₁ is less
+  constrained than the one-star K₁.
+- On the reference source, a companion with the primary's spectrum at 5% of the light,
+  which the calibrated scan detects in 7% of trials, lowers K₁ by 1.65 standard deviations
+  and the mass function by 10.0%; at 10% the shift is 3.63 standard deviations and the
+  mass function falls by 21.2%. If such a companion is present, the one-star K₁ of
+  46.62 km/s underestimates the primary's.
+
+### Not covered
+
+- One source, one circular orbit of 164 d with K₁ = 46.6 km/s, and its 38 transits, in
+  the RVS band at its one resolving power.
+- Companions from 4500 to 10,000 K at log g 4.0 and solar metallicity, taken from the BOSZ
+  2024 boxes. Hotter companions, such as a main-sequence B star, lie outside the packaged
+  libraries.
+- Companions in antiphase or at rest. An inner pair and a third star on its own orbit are
+  not simulated.
+- The detection of companions other than the one with the primary's spectrum was not
+  calibrated, so for them the light below which the scan misses them is not known.
+- The disentangling is applied to the draws only, since its smoothness weights on
+  noise-free spectra are not those of real data. The noise-free layer stands in for it
+  through the profile at fixed weights.
+- Twelve draws: the standard errors are those of the tables. The cause of the weak
+  constraint on the static model's K₁ was not established.

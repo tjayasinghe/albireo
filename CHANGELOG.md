@@ -71,6 +71,18 @@ This file records what changed. The reasons are recorded elsewhere:
   because a curve is a diagonal chi-square (with `ERROR_SCALE` the curves would be 1.38
   times too steep). The decisions are in `internal/design.md` D78 and the interface in
   `docs/api/curves.md`.
+- **A study of the velocity bias from a blended companion on Gaia DR4 spectra.**
+  `scripts/gaia_dr4_blending.py` adds the light of a simulated companion to the RVS epoch
+  spectra of Gaia DR4 1826385849976147840 through the source's own forward model, and
+  measures the shift of K1 under the one-star disentangling, one-template velocities and
+  three fixed-weight models, for 22 companions from 4500 to 10,000 K, at rest or in
+  antiphase, in a noise-free layer and in 12 paired draws of DR4-like noise. Every
+  companion lowers K1. At 10% of the light the disentangling K1 moves by -0.70 to
+  -3.55 km/s, most for cool, sharp-lined companions and for a companion with the
+  primary's spectrum; neither a two-star model nor a static spectrum removes the shift.
+  On the reference source, a companion that the calibrated scan detects in 7% of trials
+  lowers K1 by 1.65 standard deviations. The record and its figure are in
+  `docs/benchmarks.md`. No module of the package changes.
 - **A calibration of the faint-companion scan on Gaia DR4 spectra with trials that depart
   from it.** `scripts/gaia_dr4_k2_calibration.py` runs `detection_limit` with the new
   options on Gaia DR4 1826385849976147840 in seven configurations, and draws
