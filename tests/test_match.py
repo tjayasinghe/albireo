@@ -260,6 +260,71 @@ def test_radius_ratio_needs_two_components(library, grid):
         )
 
 
+def _in_unit(library, unit):
+    """The library with ``unit`` recorded as its continuum unit (``None``: none recorded)."""
+    meta = {key: value for key, value in library.meta.items() if key != "continuum_unit"}
+    if unit is not None:
+        meta["continuum_unit"] = unit
+    return library.replace(meta=meta)
+
+
+def _pair(library_a, library_b):
+    """The two stars that `fit` declares, with a library each."""
+    return {
+        "A": StarLabels(
+            library=library_a,
+            teff=ab.Between(4200.0, 5400.0),
+            logg=ab.Between(3.2, 4.9),
+            vsini=ab.Between(1.0, 60.0),
+            v_kms=ab.Fixed(0.0),
+        ),
+        "B": StarLabels(
+            library=library_b,
+            teff=ab.Between(4100.0, 5000.0),
+            logg=ab.Between(3.2, 4.9),
+            vsini=ab.Between(1.0, 60.0),
+            v_kms=ab.Fixed(0.0),
+        ),
+    }
+
+
+def test_radius_ratio_refuses_libraries_in_different_continuum_units(library, grid):
+    """RadiusRatio divides one star's continuum by another's, a flux ratio only in one unit.
+
+    The surface flux is 4 pi times the Eddington flux, so a pair of grids tabulating one
+    and the other would put a factor of 12.6 into the light ratio. A library that records
+    no unit cannot be compared, and is refused beside one that does.
+    """
+    rows = noisy_rows(library, grid)
+    eddington = _in_unit(library, "Eddington flux H_lambda")
+    for other, shown in (
+        (_in_unit(library, "surface flux F_lambda"), "star B (toy): surface flux F_lambda"),
+        (library, "star B (toy): not recorded"),
+    ):
+        # RadiusRatio is also the default for two stars.
+        for dilution in (RadiusRatio(), None):
+            with pytest.raises(ValueError, match="different continuum units") as raised:
+                fit(library, grid, rows, dilution=dilution, stars=_pair(eddington, other))
+            assert shown in str(raised.value)
+            assert "star A (toy): Eddington flux H_lambda" in str(raised.value)
+            assert "ScalarDilution()" in str(raised.value)
+
+
+def test_only_the_radius_ratio_compares_continuum_units(library):
+    """The other dilution models never read the continua, so they accept any pair."""
+    eddington = _in_unit(library, "Eddington flux H_lambda")
+    mixed = _pair(eddington, _in_unit(library, "surface flux F_lambda"))
+    for dilution in (ScalarDilution(), FixedDilution()):
+        match_mod._check_continuum_units(mixed, dilution)
+    with pytest.raises(ValueError, match="different continuum units"):
+        match_mod._check_continuum_units(mixed, None)
+    # One unit recorded by both, or none recorded by either, passes.
+    same = _pair(eddington, _in_unit(library, "Eddington flux H_lambda"))
+    match_mod._check_continuum_units(same, RadiusRatio())
+    match_mod._check_continuum_units(_pair(library, library), RadiusRatio())
+    match_mod._check_continuum_units(_pair(library, _in_unit(library, None)), None)
+
+
 # ---------------------------------------------------------------------------
 # declarations applied exactly
 # ---------------------------------------------------------------------------
@@ -873,6 +938,25 @@ def test_facade_hook_refuses_a_partial_or_unknown_declaration(facade_fit, blue_l
         facade_fit.match_labels({**_labelled(blue_library), "C": _labelled(blue_library)["A"]})
     with pytest.raises(ValueError, match="every star"):
         facade_fit.match_labels({"A": _labelled(blue_library)["A"]})
+
+
+@pytest.mark.slow
+def test_facade_hook_refuses_continua_in_different_units_before_the_statistics(
+    facade_fit, blue_library, monkeypatch
+):
+    """The refusal comes before the epoch statistics, which take a solve to build."""
+
+    def unreachable(*args, **kwargs):
+        raise AssertionError("the epoch statistics were built before the continuum check")
+
+    monkeypatch.setattr(type(facade_fit), "epoch_statistics", unreachable)
+    stars = _labelled(blue_library)
+    stars["B"] = dataclasses.replace(
+        stars["B"], library=_in_unit(blue_library, "surface flux F_lambda")
+    )
+    with pytest.raises(ValueError, match="different continuum units") as raised:
+        facade_fit.match_labels(stars, mh=ab.Fixed(0.0))
+    assert "star A (toy-blue): not recorded" in str(raised.value)
 
 
 @pytest.mark.slow

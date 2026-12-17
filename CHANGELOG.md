@@ -1350,6 +1350,15 @@ This file records what changed. The reasons are recorded elsewhere:
   A-1" for both families, and a cache built earlier is relabelled when it is read; its
   arrays and content digest are unchanged. Only the label was wrong: the model uses ratios
   of continua, in which the unit cancels.
+- **A check that libraries mixed in one model share the continuum unit.** The
+  `SpectralLibrary` docstring said that the fit checks `meta["continuum_unit"]`, and no
+  code read the key. `RadiusRatio`, through `match_labels` and `Fit.match_labels`, and
+  `eclipsing.LibrarySet` divide one library's continuum by another's, and now refuse
+  libraries that record different units, or a library that records one beside a library
+  that records none; libraries that all record none are not compared. `Fit.match_labels`
+  checks before it builds the epoch statistics. `ScalarDilution` and `FixedDilution` do
+  not read the continua and are not checked. A unit checked against another grid's is
+  recorded with `library.replace(meta={**library.meta, "continuum_unit": unit})`.
 - **The simplex interpolator outside the hull of a lattice.** `SimplexInterpolator` takes
   the simplex whose smallest barycentric coordinate is largest. Outside the hull of a
   lattice several simplices share that coordinate exactly (it is the point's distance

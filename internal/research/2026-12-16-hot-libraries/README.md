@@ -411,7 +411,10 @@ Not changed here, because they belong to other entries:
    2026-12-17 at the user's request: both families now record "upstream Eddington flux
    H_lambda, erg s-1 cm-2 A-1", and an older BOSZ cache is relabelled when it is read.
 6. The `SpectralLibrary` docstring says that two libraries mixed in one fit must share the
-   continuum unit and that the fit checks `meta["continuum_unit"]`. No code reads that key.
+   continuum unit and that the fit checks `meta["continuum_unit"]`. No code read that key.
+   Added on 2026-12-17 at the user's request: `RadiusRatio` (in `match_labels` and, before
+   the epoch statistics, `Fit.match_labels`) and `eclipsing.LibrarySet` refuse libraries
+   that record different units, or one that records a unit beside one that records none.
 
 ## 6. TLUSTY BSTAR2006, built 2026-12-17
 

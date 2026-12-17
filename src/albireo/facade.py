@@ -3923,7 +3923,9 @@ class Fit:
         ------
         ValueError
             If ``stars`` names a component that is not a star of this declaration, if it
-            omits one, if the dataset does not declare its wavelength medium, or, for the
+            omits one, if the dataset does not declare its wavelength medium, if the
+            dilution is :class:`albireo.RadiusRatio` (the default for two or more stars) and
+            the stars' libraries record different continuum units, or, for the
             epoch comparison, if the stars' libraries declare different resolving powers,
             if the library is at or below an instrument's resolving power and ``smoothing``
             is not given, or if ``smoothing`` is given with another comparison or with
@@ -3934,7 +3936,7 @@ class Fit:
         The dataset must declare its wavelength medium: air and vacuum wavelengths differ
         by a nearly constant 83 km/s, and there is no safe default (``docs/math.md`` §9).
         """
-        from albireo.match import match_labels
+        from albireo.match import _check_continuum_units, match_labels
 
         names = [component.name for component in self.dis.stars]
         unknown = set(stars) - set(names)
@@ -3950,6 +3952,8 @@ class Fit:
             )
         medium = _declared_medium(self.dis.dataset)
         ordered = {name: stars[name] for name in names}
+        # Checked before the epoch statistics are built, which takes a solve.
+        _check_continuum_units(ordered, kwargs.get("dilution"))
         compare = kwargs.setdefault("compare", "epochs")
         if smoothing is not None and compare != "epochs":
             raise ValueError(

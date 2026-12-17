@@ -329,6 +329,28 @@ def test_the_continuum_is_on_one_scale_across_the_boxes(boxes):
         ec.LibrarySet([])
 
 
+def test_the_library_set_refuses_boxes_in_different_continuum_units(boxes):
+    """A flux ratio across boxes divides one box's continuum by another's."""
+    cool, hot = boxes.libraries
+
+    def recorded(library, unit):
+        return library.replace(meta={**library.meta, "continuum_unit": unit})
+
+    with pytest.raises(ValueError, match="different continuum units") as raised:
+        ec.LibrarySet(
+            [recorded(hot, "Eddington flux H_lambda"), recorded(cool, "surface flux F_lambda")]
+        )
+    assert "box 0 (4000-5500 K)" in str(raised.value)
+    with pytest.raises(ValueError, match="not recorded"):
+        ec.LibrarySet([recorded(hot, "Eddington flux H_lambda"), cool])
+    same = ec.LibrarySet(
+        [recorded(hot, "Eddington flux H_lambda"), recorded(cool, "Eddington flux H_lambda")]
+    )
+    labels1 = {"teff": 6500.0, "logg": 4.0, "mh": 0.0}
+    labels2 = {"teff": 4500.0, "logg": 4.5, "mh": 0.0}
+    assert same.flux_ratio(labels1, labels2, 0.7) == boxes.flux_ratio(labels1, labels2, 0.7)
+
+
 # ---------------------------------------------------------------------------
 # Mass ratios
 # ---------------------------------------------------------------------------

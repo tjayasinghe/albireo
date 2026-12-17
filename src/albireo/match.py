@@ -72,7 +72,12 @@ import numpyro.distributions as dist
 
 from albireo.grids import C_KMS, LogGrid, log_doppler_shift
 from albireo.inference import MAPResult, laplace_inverse_mass, run_map
-from albireo.library import SUPPORTED_MEDIA, SpectralLibrary, library_interpolator
+from albireo.library import (
+    SUPPORTED_MEDIA,
+    SpectralLibrary,
+    _one_continuum_unit,
+    library_interpolator,
+)
 from albireo.operators import (
     gaussian_kernel,
     rotational_kernel_traced,
@@ -246,7 +251,10 @@ class RadiusRatio:
     ``A_1 = 1`` and ``A_i = r_i^2``, where ``C`` is each grid's continuum and ``r_i`` the
     radius ratio relative to the first star. The fractions sum to one at every wavelength by
     construction, so no constraint site or penalty is needed. Their wavelength dependence
-    comes from the model atmospheres, not from a fitted polynomial.
+    comes from the model atmospheres, not from a fitted polynomial. Because one star's
+    continuum is divided by another's, the stars' libraries must record one continuum unit
+    (``meta["continuum_unit"]``), or none of them one; :func:`match_labels` refuses other
+    combinations.
 
     This is the ``gssp_binary`` parameterization (Tkachenko 2015), which makes a
     spectroscopic light ratio measurable. Published spectroscopic ratios agree with
@@ -291,6 +299,29 @@ class FixedDilution:
     dilution freedom, so the shift between this and a :class:`RadiusRatio` fit measures how
     much the assumed light fractions change the labels.
     """
+
+
+def _default_dilution(n_star: int):
+    """:class:`RadiusRatio` for two or more stars, :class:`ScalarDilution` for one."""
+    return RadiusRatio() if n_star > 1 else ScalarDilution()
+
+
+def _check_continuum_units(stars, dilution) -> None:
+    """Refuse a :class:`RadiusRatio` fit whose libraries record different continuum units.
+
+    ``stars`` maps each name to its :class:`StarLabels`; ``dilution=None`` stands for the
+    default. The radius-ratio dilution weighs each star by its library's continuum, and
+    the other dilution models do not read the continua.
+    """
+    if dilution is None:
+        dilution = _default_dilution(len(stars))
+    if isinstance(dilution, RadiusRatio):
+        _one_continuum_unit(
+            {f"star {name}": star.library for name, star in stars.items()},
+            where="RadiusRatio",
+            remedy="Use libraries that record one unit, or ScalarDilution(), which does not "
+            "compare the continua.",
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -1488,7 +1519,9 @@ def match_labels(
         range the libraries cover, or to ``Fixed`` when a library has no metallicity axis.
     dilution
         :class:`RadiusRatio` (default for two or more stars), :class:`ScalarDilution`
-        (default for one), or :class:`FixedDilution`.
+        (default for one), or :class:`FixedDilution`. :class:`RadiusRatio` divides one
+        star's continuum by another's and refuses libraries that record different
+        continuum units.
     compare
         ``"native"`` (the default here) compares the intrinsic model against ``d_hat``
         directly. ``"matched"`` convolves both sides with the declared LSF first. When a
@@ -1647,11 +1680,7 @@ def match_labels(
         raise ValueError("lsf_sigma_kms must be positive")
 
     declared = {name: stars[name] for name in names}
-    dilution = (
-        dilution
-        if dilution is not None
-        else (RadiusRatio() if len(names) > 1 else ScalarDilution())
-    )
+    dilution = dilution if dilution is not None else _default_dilution(len(names))
     if isinstance(dilution, RadiusRatio) and len(names) < 2:
         raise ValueError(
             "RadiusRatio needs at least two components to tie together; a single "
@@ -1665,6 +1694,7 @@ def match_labels(
     }.get(type(dilution))
     if dilution_kind is None:
         raise TypeError("dilution must be RadiusRatio(), ScalarDilution() or FixedDilution()")
+    _check_continuum_units(declared, dilution)
 
     # -- libraries onto the model grid ------------------------------------
     # One projection and one interpolator per library object. The pipeline declares one

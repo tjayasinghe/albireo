@@ -109,6 +109,13 @@ percent, and are competitive with them when the photometric solution is degenera
 value, because downstream cross-correlation codes are more sensitive to a wrong flux ratio
 than to a wrong temperature, as the saphires documentation states.
 
+The light fractions divide one grid's continuum by the other's, so the two grids must give
+the continuum in one unit. A library records its unit in `meta["continuum_unit"]`, and the
+BOSZ and TLUSTY entries of the registry record the same one, the Eddington flux
+H<sub>λ</sub>. `RadiusRatio` refuses libraries that record different units, and a library
+that records a unit beside one that records none, as a library built by hand does unless its
+unit is set. `ScalarDilution()` does not compare the continua and accepts any pair.
+
 `FixedDilution()` holds the dilution at the assumed light fractions. Run it as a diagnostic.
 The difference between the two fits measures how much the assumed light fractions biased the
 temperatures.

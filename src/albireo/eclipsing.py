@@ -574,7 +574,9 @@ class LibrarySet:
     two is the ratio of the continua of the two boxes times the square of the radius
     ratio. The continua must therefore be on one scale. The three BOSZ boxes of the
     registry are (:data:`DEFAULT_LIBRARIES`): at the nodes they share, 4000 and 7000 K,
-    their continua are equal.
+    their continua are equal. Boxes that record different continuum units
+    (``meta["continuum_unit"]``), or a box that records one beside a box that records none,
+    are refused.
 
     A label outside its box is moved to the box's edge and the star is flagged. A
     secondary of 0.15 solar masses, at 3000 K, takes the spectrum of the coolest node.
@@ -593,9 +595,19 @@ class LibrarySet:
     def __init__(self, libraries: Sequence[Any], band=RVS_BAND) -> None:
         from scipy.interpolate import RegularGridInterpolator
 
+        from albireo.library import _one_continuum_unit
+
         libraries = sorted(libraries, key=lambda lib: lib.bounds["teff"][0])
         if not libraries:
             raise ValueError("a LibrarySet needs at least one library")
+        _one_continuum_unit(
+            {
+                f"box {i} ({lib.bounds['teff'][0]:g}-{lib.bounds['teff'][1]:g} K)": lib
+                for i, lib in enumerate(libraries)
+            },
+            where="A LibrarySet",
+            remedy="Use boxes that record one unit.",
+        )
         self.libraries = tuple(libraries)
         self.bounds = tuple(dict(lib.bounds) for lib in libraries)
         self.band = (float(band[0]), float(band[1]))

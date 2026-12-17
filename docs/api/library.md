@@ -358,9 +358,12 @@ products, so the entries declare `resolving_power` 20,000, as the BOSZ entries d
 continuum is stored as the files give it, the Eddington flux H<sub>λ</sub>, which is also
 the quantity of the BOSZ 2024 continuum (both are SYNSPEC output). At 15,000 and 16,000 K
 the TLUSTY continuum is 0.95–0.97 of the BOSZ one in the optical and 0.97–0.99 in the RVS
-band, so a fit that combines a BOSZ and a TLUSTY component has consistent light ratios. The
-wavelengths are on the air scale, which `line_core_medium` checks at each build of the
-optical entry. The caches are 1.8 MB for the RVS slice and 15.0 MB for the optical.
+band, so a fit that combines a BOSZ and a TLUSTY component has consistent light ratios. Both
+families record the unit in `meta["continuum_unit"]`, and `RadiusRatio` and
+`eclipsing.LibrarySet`, which divide one library's continuum by another's, refuse libraries
+that record different units. The wavelengths are on the air scale, which
+`line_core_medium` checks at each build of the optical entry. The caches are 1.8 MB for the
+RVS slice and 15.0 MB for the optical.
 
 **Interpolation error.** At doubled spacing (2000 K, 0.5 dex) `crossval_library` gives an
 rms error in normalized flux of 0.061% in the RVS band and 0.075% in the optical for the

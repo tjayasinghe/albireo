@@ -53,7 +53,7 @@ import urllib.error
 import urllib.request
 import weakref
 from collections import OrderedDict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -146,8 +146,11 @@ class SpectralLibrary:
     log_continuum
         Natural log of the continuum flux, same shape, in the upstream grid's unit. Only
         ratios between components enter the model, so the unit cancels, but two libraries
-        mixed in one fit must share it. ``meta["continuum_unit"]`` records it and the fit
-        checks.
+        mixed in one fit must share it. ``meta["continuum_unit"]`` records it. The
+        :class:`~albireo.RadiusRatio` dilution of the label fit and
+        :class:`~albireo.eclipsing.LibrarySet`, which divide one library's continuum by
+        another's, refuse libraries that record different units, and a library that
+        records one beside a library that records none.
     wave
         Wavelengths in Angstrom, shape ``(n_pix,)``, strictly increasing.
     medium
@@ -472,6 +475,49 @@ class SpectralLibrary:
             if key in self.meta:
                 lines.append(f"  {key:<12} {self.meta[key]}")
         return "\n".join(lines)
+
+
+def _one_continuum_unit(libraries: Mapping[str, Any], where: str, remedy: str) -> str | None:
+    """The continuum unit that the libraries record; raises if they record different ones.
+
+    A ratio of two libraries' continua is a flux ratio only when both are in one unit. The
+    surface flux is 4 pi times the Eddington flux H_lambda, so a grid that tabulates one,
+    mixed with a grid that tabulates the other, puts a factor of 12.6 into every light
+    ratio. ``meta["continuum_unit"]`` records the unit. A library that records none is
+    accepted only beside others that record none either, since its unit is unknown; the
+    toy libraries of :func:`albireo.simulate.synthetic_library` are of this kind.
+
+    Parameters
+    ----------
+    libraries
+        Mapping of a description (a star, a box) to its library. The same library may
+        appear under several descriptions.
+    where
+        What divides the continua, for the message.
+    remedy
+        What to do instead, for the message.
+
+    Returns
+    -------
+    str or None
+        The unit, or ``None`` when no library records one.
+    """
+    units = {}
+    for key, library in libraries.items():
+        meta = getattr(library, "meta", None) or {}
+        grid = meta.get("grid")
+        units[f"{key} ({grid})" if grid else str(key)] = meta.get("continuum_unit")
+    if len(set(units.values())) > 1:
+        listed = "; ".join(
+            f"{key}: {unit if unit is not None else 'not recorded'}" for key, unit in units.items()
+        )
+        raise ValueError(
+            f"{where} divides one library's continuum by another's, which gives a flux ratio "
+            f"only when both are in one unit, and the libraries record different continuum "
+            f"units ({listed}). {remedy} A unit checked against another grid's can be "
+            "recorded with library.replace(meta={**library.meta, 'continuum_unit': unit})."
+        )
+    return next(iter(units.values()), None)
 
 
 # ---------------------------------------------------------------------------
